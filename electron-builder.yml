@@ -1,0 +1,105 @@
+# Zylph — Linux packaging (M6). Build with:
+#   npm run build && npx electron-builder --linux AppImage deb
+# Artifacts land in release/ (git-ignored). No code signing, no publishing: v1 is unsigned.
+
+appId: io.zylph.player
+productName: Zylph
+copyright: Copyright © 2026 Zylph
+
+directories:
+  output: release
+  buildResources: build
+
+# The shipped app is exactly what electron-vite produced: out/main, out/preload,
+# out/renderer. Nothing else in the repo is runtime material, so only these three
+# trees (plus the manifest and the few static resources) go into app.asar.
+# Production node_modules are added automatically from package.json dependencies.
+files:
+  - out/**/*
+  - package.json
+  - resources/**/*
+  - "!**/*.map"
+  - "!**/{.DS_Store,Thumbs.db}"
+
+asar: true
+# Native modules cannot be dlopen()ed from inside an asar archive. electron-builder
+# unpacks .node files smartly, but better-sqlite3's binding loader probes the
+# filesystem itself, so ship that whole package unpacked.
+asarUnpack:
+  - "**/*.node"
+  - node_modules/better-sqlite3/**
+
+# better-sqlite3 13.x is Node-API 10 (ABI-stable) and its prebuilt
+# prebuilds/linux-x64.node loads under Electron 45 as-is (src/main/db/open.ts keeps
+# node:sqlite as a fallback for hosts without it). Rebuilding for a separate Electron
+# ABI is therefore unnecessary, which keeps packaging hermetic and offline-friendly.
+npmRebuild: false
+
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: AudioVideo;Audio;Player
+  executableName: zylph
+  synopsis: Local-first desktop music player
+  description: |-
+    Zylph plays the music you already own. Point it at a folder and it indexes
+    what it finds, without touching the files. Fast, keyboard-first, and
+    deliberately designed.
+  vendor: Zylph
+  desktop:
+    entry:
+      StartupWMClass: Zylph
+      Keywords: music;player;audio;local;offline;
+
+appImage:
+  artifactName: ${productName}-${version}-x86_64.${ext}
+
+deb:
+  artifactName: ${productName}-${version}-amd64.${ext}
+  priority: optional
+  packageCategory: sound
+  # An explicit, conservative set instead of tracking electron-builder's defaults:
+  # every package here is on a stock Ubuntu desktop (GTK, NSS, X11/XTST, notifications,
+  # AT-SPI, uuid, libsecret for safeStorage, xdg-utils for file-manager hand-off).
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+
+# ---------------------------------------------------------------------------
+# Windows (cross-built from Linux; NSIS is bundled, wine supplies rcedit for the
+# exe icon/version metadata). Unsigned: SmartScreen will warn on first run.
+# ---------------------------------------------------------------------------
+win:
+  icon: build/icon.ico
+  executableName: Zylph
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Zylph
+  uninstallDisplayName: Zylph
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+
+portable:
+  artifactName: ${productName}-${version}-portable-${arch}.${ext}

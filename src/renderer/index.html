@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Dev CSP: Vite's dev client needs inline scripts and an HMR websocket.
+         Production gets a strict header from the main process (M0 follow-up). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: zylph-media:; font-src 'self'; media-src 'self' zylph-media:; connect-src 'self' zylph-media: ws: http://localhost:*"
+    />
+    <title>Zylph</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

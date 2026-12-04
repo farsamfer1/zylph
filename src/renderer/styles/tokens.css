@@ -1,0 +1,410 @@
+/* ============================================================================
+   ZYLP — Design tokens
+   ----------------------------------------------------------------------------
+   Direction: dark, editorial, warm-neutral. One accent, hairline structure,
+   typography carrying the hierarchy instead of boxes and shadows.
+   Rules of the house:
+     - No gradients except inside album artwork.
+     - No glows, no glassmorphism, no blurred cards behind text.
+     - Depth comes from one-step surface shifts + 1px hairlines, not shadows.
+     - Radii stay small (2-8px); pills only for actions that wrap text.
+     - Every number that can line up vertically uses tabular figures.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces: warm charcoal, never blue-grey -------------------------- */
+  --void:        #08080A;   /* behind the window / letterboxing            */
+  --app:         #0B0B0D;   /* main canvas                                 */
+  --rail:        #0E0E11;   /* left navigation rail                        */
+  --panel:       #121215;   /* now-playing bar, inspector                  */
+  --raise:       #17171B;   /* hovered surface, menus, popovers            */
+  --raise-2:     #1E1E23;   /* pressed / selected surface                  */
+
+  --hover:       rgba(245, 242, 236, 0.045);
+  --active:      rgba(245, 242, 236, 0.075);
+  --selected:    rgba(245, 242, 236, 0.06);
+
+  /* ---- Structure -------------------------------------------------------- */
+  --rule:        rgba(245, 242, 236, 0.070);
+  --rule-soft:   rgba(245, 242, 236, 0.045);
+  --rule-strong: rgba(245, 242, 236, 0.130);
+  /* Non-hairline surfaces: track lines, buffered bars, playing wash, scrollbar. */
+  --line-track:   rgba(245, 242, 236, 0.10);
+  --line-track-hi: rgba(245, 242, 236, 0.165);
+  --wave-line:    rgba(245, 242, 236, 0.16);
+  --wave-playhead: rgba(245, 242, 236, 0.55);
+  --rail-tick:    rgba(245, 242, 236, 0.32);
+  --hover-faint:  rgba(245, 242, 236, 0.02);
+  --hover-soft:   rgba(245, 242, 236, 0.038);
+  --playing-wash: rgba(245, 242, 236, 0.055);
+  --thumb-track:  rgba(245, 242, 236, 0.13);
+  --scrollbar:    rgba(245, 242, 236, 0.09);
+  --search-focus: rgba(245, 242, 236, 0.06);
+  --thumb-ring:   rgba(11, 11, 13, 0.9);
+  --btn-primary:       #F4F1EB;
+  --btn-primary-hover: #FFFFFF;
+  --btn-primary-ink:   #14110C;
+
+  /* ---- Text: warm off-white, five levels only --------------------------- */
+  --paper:       #F4F1EB;   /* primary                                     */
+  --paper-2:     #BBB6AD;   /* secondary: artists, albums                  */
+  --paper-3:     #96918A;   /* tertiary: metadata, counts                  */
+  --paper-4:     #6A665F;   /* quaternary: disabled, placeholders          */
+
+  /* ---- Accent: single warm amber. Nothing else is coloured. ------------- */
+  --amber:       #E3A45C;
+  --amber-hi:    #F2BC7C;
+  --amber-lo:    #B87E3C;
+  --amber-wash:  rgba(227, 164, 92, 0.13);
+  --amber-line:  rgba(227, 164, 92, 0.34);
+  --on-amber:    #1A1207;   /* text on solid accent                       */
+  --on-paper:    #14110C;   /* text on off-white primary buttons            */
+
+  /* ---- Semantics -------------------------------------------------------- */
+  --playing:     var(--amber);
+  --danger:      #D9615A;
+  --ok:          #7DA47C;
+  --focus:       #F2BC7C;   /* focus ring; amber, 2px, offset 2px          */
+
+  /* ---- Type ------------------------------------------------------------- */
+  --font-display: "Inter Display", "Inter", system-ui, sans-serif;
+  --font-ui:      "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
+
+  --t-10: 11px;
+  --t-11: 12px;
+  --t-12: 12px;
+  --t-13: 13px;   /* default UI size */
+  --t-15: 15px;
+  --t-17: 17px;
+  --t-22: 22px;
+  --t-28: 28px;
+  --t-38: 38px;
+  --t-52: 52px;
+
+  --tr-display: -0.020em;  /* large type needs optical tightening          */
+  --tr-tight:    0;
+  --tr-normal:   0;
+  --tr-label:     0;        /* sentence case: no tracked labels */
+
+  --lh-solid: 1.08;
+  --lh-tight: 1.28;
+  --lh-body:  1.5;
+
+  /* ---- Space: 4px base -------------------------------------------------- */
+  --s-1:  4px;
+  --s-2:  8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-14: 56px;
+  --s-18: 72px;
+
+  /* ---- Radii ------------------------------------------------------------ */
+  --r-2: 2px;
+  --r-4: 4px;
+  --r-6: 6px;
+  --r-8: 8px;
+  --r-12: 12px;
+  --r-full: 999px;
+
+  /* ---- Motion: short, decisive, never bouncy ----------------------------- */
+  --ease:      cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-out:  cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-hover: 110ms;
+  --dur-panel: 170ms;
+  --dur-now:   260ms;
+  --d-fast:  110ms;
+  --d-base:  170ms;
+  --d-slow:  260ms;
+
+  /* ---- Elevation: floating things only ---------------------------------- */
+  --shadow-pop:  0 28px 64px -24px rgba(0, 0, 0, 0.85),
+                 0 2px 8px -2px rgba(0, 0, 0, 0.6);
+  --shadow-art:  0 32px 60px -24px rgba(0, 0, 0, 0.85);
+  --shadow-pop-soft: 0 24px 48px -28px rgba(0, 0, 0, 0.55);
+
+  /* ---- Layout metrics --------------------------------------------------- */
+  --h-titlebar: 40px;
+  --w-rail:     240px;
+  --h-player:    88px;
+  --w-inspector: 328px;
+  --row-h:       44px;
+  --gutter:      28px;   /* page side padding; the editorial margin        */
+
+  
+
+  /* ---- Z --------------------------------------------------------------- */
+  --z-bar: 20;
+  --z-inspector: 30;
+  --z-menu: 60;
+  --z-modal: 80;
+  --z-toast: 90;
+}
+
+/* Light theme is designed but off by default; the app ships dark-first. */
+@media (prefers-color-scheme: light) {
+  /* Intentionally not auto-switching: --theme is driven by settings. */
+}
+
+
+/* ============================================================================
+   APPEARANCE (Preferences → Appearance)
+   ----------------------------------------------------------------------------
+   Themes and accents are the same design with different warmth, never different
+   structure: one accent, hairlines, off-white type. Data attributes are set on
+   <html> by the appearance store and persisted in localStorage.
+   ========================================================================== */
+
+/* OLED: true black for people who want the panel to disappear. */
+:root[data-theme="oled"] {
+  --void:  #000000;
+  --app:   #000000;
+  --rail:  #040405;
+  --panel: #09090B;
+  --raise: #121215;
+  --raise-2: #1A1A1F;
+}
+
+/* Dusk: warmer, browner charcoal — the same room at night with the lamp lower. */
+:root[data-theme="dusk"] {
+  --void:  #0C0907;
+  --app:   #110E0B;
+  --rail:  #15110D;
+  --panel: #1A1511;
+  --raise: #211A15;
+  --raise-2: #2A211B;
+  --paper:   #F5EFE4;
+  --paper-2: #C0B4A3;
+  --paper-3: #9C8F7F;
+  --paper-4: #706455;
+  --rule:        rgba(245, 236, 220, 0.075);
+  --rule-soft:   rgba(245, 236, 220, 0.048);
+  --rule-strong: rgba(245, 236, 220, 0.135);
+}
+
+/* Accents: muted, editorial, one at a time. Amber is the default. */
+:root[data-accent="clay"] {
+  --amber: #CD8E6D; --amber-hi: #E0A88A; --amber-lo: #A66F51;
+  --amber-wash: rgba(205, 142, 109, 0.13); --amber-line: rgba(205, 142, 109, 0.34);
+  --focus: #E0A88A;
+}
+:root[data-accent="sage"] {
+  --amber: #9CB08F; --amber-hi: #B4C6A8; --amber-lo: #7A8F6F;
+  --amber-wash: rgba(156, 176, 143, 0.12); --amber-line: rgba(156, 176, 143, 0.32);
+  --focus: #B4C6A8;
+}
+:root[data-accent="sky"] {
+  --amber: #8FA9BE; --amber-hi: #A9C1D4; --amber-lo: #6F8B9F;
+  --amber-wash: rgba(143, 169, 190, 0.12); --amber-line: rgba(143, 169, 190, 0.32);
+  --focus: #A9C1D4;
+}
+:root[data-accent="rose"] {
+  --amber: #C291A3; --amber-hi: #D6A6B7; --amber-lo: #9A6C7E;
+  --amber-wash: rgba(194, 145, 163, 0.12); --amber-line: rgba(194, 145, 163, 0.32);
+  --focus: #D6A6B7;
+}
+
+/* Density: comfortable is the default; compact buys four more rows per screen. */
+:root[data-density="compact"] {
+  --row-h: 38px;
+  --gutter: 22px;
+}
+
+
+/* ============================================================================
+   LIGHT THEMES
+   ----------------------------------------------------------------------------
+   Not an inversion: ink-on-paper, with the same hairlines, one accent and typographic
+   hierarchy. The accent darkens so it remains a state signal on a light surface, and
+   the primary action inverts to ink (an off-white button on cream is invisible).
+   ========================================================================== */
+
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --void:  #EDE8DE;
+  --app:   #F4F0E7;
+  --rail:  #ECE7DC;
+  --panel: #F8F5ED;
+  --raise: #FCFAF3;
+  --raise-2: #EDE6D9;
+
+  --hover:        rgba(26, 22, 16, 0.05);
+  --active:       rgba(26, 22, 16, 0.08);
+  --selected:     rgba(26, 22, 16, 0.06);
+
+  --rule:        rgba(26, 22, 16, 0.115);
+  --rule-soft:   rgba(26, 22, 16, 0.065);
+  --rule-strong: rgba(26, 22, 16, 0.19);
+  --line-track:    rgba(26, 22, 16, 0.14);
+  --line-track-hi: rgba(26, 22, 16, 0.20);
+  --wave-line:     rgba(26, 22, 16, 0.20);
+  --wave-playhead: rgba(26, 22, 16, 0.55);
+  --rail-tick:     rgba(26, 22, 16, 0.35);
+  --hover-faint:   rgba(26, 22, 16, 0.03);
+  --hover-soft:    rgba(26, 22, 16, 0.05);
+  --playing-wash:  rgba(26, 22, 16, 0.06);
+  --thumb-track:   rgba(26, 22, 16, 0.16);
+  --scrollbar:     rgba(26, 22, 16, 0.18);
+  --search-focus:  rgba(26, 22, 16, 0.05);
+  --thumb-ring:    rgba(255, 252, 246, 0.92);
+
+  --paper:   #1C1812;
+  --paper-2: #4C463C;
+  --paper-3: #6C6458;
+  --paper-4: #97907F;
+
+  --amber:      #B5743A;
+  --amber-hi:   #CC8B4C;
+  --amber-lo:   #8F5A2B;
+  --amber-wash: color-mix(in srgb, var(--amber) 13%, transparent);
+  --amber-line: color-mix(in srgb, var(--amber) 38%, transparent);
+  --on-amber:   #FFFAF1;
+  --on-paper:   #FFFBF3;
+  --playing:    var(--amber);
+  --danger:     #B23E37;
+  --ok:         #4C7A4A;
+  --focus:      #8F5A2B;
+
+  --btn-primary:       #201C16;
+  --btn-primary-hover: #2C261E;
+  --btn-primary-ink:   #FFFBF3;
+  --shadow-pop: 0 24px 48px -22px rgba(60, 50, 34, 0.28),
+                0 2px 8px -2px rgba(60, 50, 34, 0.16);
+  --shadow-art: 0 26px 44px -24px rgba(60, 50, 34, 0.40);
+  --shadow-pop-soft: 0 20px 40px -26px rgba(60, 50, 34, 0.22);
+}
+
+:root[data-theme="porcelain"] {
+  color-scheme: light;
+  --void:  #EDEDEB;
+  --app:   #F7F7F5;
+  --rail:  #EFEFED;
+  --panel: #FBFBFA;
+  --raise: #FFFFFF;
+  --raise-2: #EEEEEC;
+
+  --hover:        rgba(20, 20, 18, 0.045);
+  --active:       rgba(20, 20, 18, 0.075);
+  --selected:     rgba(20, 20, 18, 0.055);
+
+  --rule:        rgba(20, 20, 18, 0.10);
+  --rule-soft:   rgba(20, 20, 18, 0.06);
+  --rule-strong: rgba(20, 20, 18, 0.18);
+  --line-track:    rgba(20, 20, 18, 0.13);
+  --line-track-hi: rgba(20, 20, 18, 0.19);
+  --wave-line:     rgba(20, 20, 18, 0.19);
+  --wave-playhead: rgba(20, 20, 18, 0.55);
+  --rail-tick:     rgba(20, 20, 18, 0.34);
+  --hover-faint:   rgba(20, 20, 18, 0.025);
+  --hover-soft:    rgba(20, 20, 18, 0.045);
+  --playing-wash:  rgba(20, 20, 18, 0.055);
+  --thumb-track:   rgba(20, 20, 18, 0.15);
+  --scrollbar:     rgba(20, 20, 18, 0.16);
+  --search-focus:  rgba(20, 20, 18, 0.045);
+  --thumb-ring:    rgba(255, 255, 255, 0.9);
+
+  --paper:   #171714;
+  --paper-2: #47473F;
+  --paper-3: #6A6A60;
+  --paper-4: #96968A;
+
+  --amber:      #A96A34;
+  --amber-hi:   #C0834A;
+  --amber-lo:   #855327;
+  --amber-wash: color-mix(in srgb, var(--amber) 12%, transparent);
+  --amber-line: color-mix(in srgb, var(--amber) 36%, transparent);
+  --on-amber:   #FFFCF6;
+  --on-paper:   #FFFFFF;
+  --playing:    var(--amber);
+  --danger:     #A93A34;
+  --ok:         #477147;
+  --focus:      #855327;
+
+  --btn-primary:       #1B1B18;
+  --btn-primary-hover: #262622;
+  --btn-primary-ink:   #FFFFFF;
+  --shadow-pop: 0 22px 44px -22px rgba(40, 40, 34, 0.22),
+                0 2px 8px -2px rgba(40, 40, 34, 0.12);
+  --shadow-art: 0 24px 42px -24px rgba(40, 40, 34, 0.34);
+  --shadow-pop-soft: 0 18px 36px -24px rgba(40, 40, 34, 0.18);
+}
+
+/* Accents on light surfaces.
+   ----------------------------------------------------------------------------
+   The light themes darken the accent ("the accent darkens so it remains a state
+   signal on a light surface"), and their rules are declared after the accent
+   blocks, so they used to win the cascade and freeze the accent at amber. Each
+   accent therefore gets its light-theme palette here: the same hue as the dark
+   value, moved to the lightness the theme's own amber uses. Specificity
+   (0,3,0) beats the theme block regardless of source order, while wash/line
+   stay out of these rules so Accent intensity can still scale them. */
+:root[data-theme="paper"][data-accent="clay"] {
+  --amber: #AD7456; --amber-hi: #C88D70; --amber-lo: #895539; --focus: #895539;
+}
+:root[data-theme="paper"][data-accent="sage"] {
+  --amber: #798A6D; --amber-hi: #91A486; --amber-lo: #596A4F; --focus: #596A4F;
+}
+:root[data-theme="paper"][data-accent="sky"] {
+  --amber: #70879A; --amber-hi: #88A0B4; --amber-lo: #516778; --focus: #516778;
+}
+:root[data-theme="paper"][data-accent="rose"] {
+  --amber: #A17586; --amber-hi: #BC8E9F; --amber-lo: #7E5665; --focus: #7E5665;
+}
+:root[data-theme="porcelain"][data-accent="clay"] {
+  --amber: #A16B4E; --amber-hi: #BB8467; --amber-lo: #7D4C31; --focus: #7D4C31;
+}
+:root[data-theme="porcelain"][data-accent="sage"] {
+  --amber: #6F8064; --amber-hi: #88997D; --amber-lo: #506046; --focus: #506046;
+}
+:root[data-theme="porcelain"][data-accent="sky"] {
+  --amber: #677D8E; --amber-hi: #8096A8; --amber-lo: #485D6D; --focus: #485D6D;
+}
+:root[data-theme="porcelain"][data-accent="rose"] {
+  --amber: #956C7C; --amber-hi: #B08494; --amber-lo: #734D5C; --focus: #734D5C;
+}
+
+
+/* ============================================================================
+   CUSTOMISATION (Preferences → Appearance / Library)
+   ----------------------------------------------------------------------------
+   Each knob is one attribute on <html> and a small set of token overrides; no
+   component knows a preference exists. Defaults reproduce the original design.
+   ========================================================================== */
+
+/* Accent intensity scales the wash, never the hue. */
+:root[data-accent-intensity="subtle"] {
+  --amber-wash: color-mix(in srgb, var(--amber) 8%, transparent);
+  --amber-line: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+:root[data-accent-intensity="vivid"] {
+  --amber-wash: color-mix(in srgb, var(--amber) 22%, transparent);
+  --amber-line: color-mix(in srgb, var(--amber) 52%, transparent);
+}
+
+/* High contrast: lift the muted text levels and strengthen hairlines, per theme family. */
+:root[data-contrast="high"] {
+  --paper-2: #D3CEC6;
+  --paper-3: #B5B0A7;
+  --paper-4: #938E85;
+  --rule:        rgba(245, 242, 236, 0.14);
+  --rule-soft:   rgba(245, 242, 236, 0.09);
+  --rule-strong: rgba(245, 242, 236, 0.24);
+}
+:root[data-contrast="high"][data-theme="paper"],
+:root[data-contrast="high"][data-theme="porcelain"] {
+  --paper-2: #332E26;
+  --paper-3: #4B453B;
+  --paper-4: #6A6458;
+  --rule:        rgba(26, 22, 16, 0.22);
+  --rule-soft:   rgba(26, 22, 16, 0.14);
+  --rule-strong: rgba(26, 22, 16, 0.32);
+}
+
+/* Dense table: another step below compact. */
+:root[data-density="dense"] { --row-h: 32px; }
