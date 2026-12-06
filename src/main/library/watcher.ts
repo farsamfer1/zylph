@@ -63,6 +63,8 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = true;
   let pending: Promise<void> = Promise.resolve();
+  /** Bumped by start/restart and stop: a rebuild queued before stop() must become a no-op. */
+  let generation = 0;
 
   // A broken logger must never break watching.
   const log = (line: string): void => { try { options.log?.(line); } catch { /* ignore */ } };
@@ -147,7 +149,9 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
     }
   };
   /** Close everything, re-read roots, watch what exists. Never rejects. */
-  const rebuild = async (): Promise<void> => {
+  const rebuild = async (run: number): Promise<void> => {
+    // A start() that was queued before stop() must not revive the watcher.
+    if (run !== generation) return;
     closeAll();
     clearTimer();
     changed.clear();
@@ -156,12 +160,17 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
       log(`watcher: cannot read scan roots: ${describe(error)}`);
       return [] as WatchRoot[];
     });
+    if (run !== generation) return; // stop() won the race during the roots read
     // watchRoot() swallows its own failures, so one bad root never fails start()/restart().
     await Promise.all(roots.map((root) => watchRoot(root))).catch(() => undefined);
   };
   const start = (): Promise<void> => {
     // Serialize rebuilds so a restart during a slow root read cannot leak old watchers.
-    pending = pending.then(rebuild, rebuild);
+    const run = (generation += 1);
+    pending = pending.then(
+      () => rebuild(run),
+      () => rebuild(run),
+    );
     return pending;
   };
 
@@ -169,6 +178,7 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
     start,
     restart: start,
     stop: () => {
+      generation += 1;
       stopped = true;
       clearTimer();
       changed.clear();

@@ -120,6 +120,29 @@ describe("createFolderWatcher", () => {
     expect(calls[0]).toEqual([1]);
   });
 
+  it("stop() wins over a start() whose roots read is still pending", async () => {
+    const root = await tempDir();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const watcher = makeWatcher({
+      roots: async () => {
+        await gate;
+        return [{ id: 1, path: root }];
+      },
+      requestScan: () => undefined,
+      debounceMs: DEBOUNCE_MS,
+    });
+
+    const starting = watcher.start();
+    watcher.stop();
+    release();
+    await starting;
+    await settle(50);
+    expect(watcher.folders()).toBe(0);
+  });
+
   it("restart() closes old watchers and picks up a newly added root", async () => {
     const first = await tempDir();
     const second = await tempDir();

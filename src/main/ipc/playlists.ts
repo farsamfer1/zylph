@@ -56,6 +56,7 @@ import {
   removePlaylistItems,
   renamePlaylist,
   resolveTrackIdsByPaths,
+  selectM3uExportRows,
 } from "../db/queries/playlists";
 import { entriesFromTracks, parseM3u, serializeM3u } from "../playlists/m3u";
 
@@ -312,9 +313,9 @@ export function registerPlaylistIpc({ db, getMainWindow }: PlaylistIpcContext): 
         getPlaylistExportRows(db, summary.id),
         `playlist ${summary.id} does not exist`,
       );
-      // A track whose row is gone from the index has no path: report it, never invent one.
-      const exportable = rows.filter((row): row is typeof row & { path: string } => row.path !== null);
-      const skipped = rows.length - exportable.length;
+      // Missing tracks (and rows whose track row is gone) are reported as skipped, never
+      // written with a stale path the receiving player cannot open.
+      const { rows: exportable, skipped } = selectM3uExportRows(rows);
       const entries = entriesFromTracks(
         exportable.map((row) => ({
           path: row.path,

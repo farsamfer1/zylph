@@ -53,7 +53,11 @@ export interface ZylphApp {
   close(): Promise<void>;
 }
 
-function launchEnv(sandboxHome: string, userDataDir?: string): Record<string, string> {
+function launchEnv(
+  sandboxHome: string,
+  userDataDir?: string,
+  startupScan = false,
+): Record<string, string> {
   const inherited: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) inherited[key] = value;
@@ -68,6 +72,9 @@ function launchEnv(sandboxHome: string, userDataDir?: string): Record<string, st
     HOME: sandboxHome,
     XDG_CONFIG_HOME: join(sandboxHome, "config"),
     XDG_CACHE_HOME: join(sandboxHome, "cache"),
+    // Startup reconciliation is deterministic-test-hostile (it changes the index ~1.2 s after
+    // launch). Specs that are about it opt in; every other spec starts from a still library.
+    ZYLP_NO_STARTUP_SCAN: startupScan ? "0" : "1",
   };
 }
 
@@ -80,6 +87,8 @@ export interface LaunchOptions {
    * `show` leaves it untouched for `welcome.spec.ts`.
    */
   welcome?: "dismiss" | "show";
+  /** Let the launch-time reconcile scan run (it is disabled for deterministic tests). */
+  startupScan?: boolean;
 }
 
 /**
@@ -106,7 +115,7 @@ export async function launchZylph(options: LaunchOptions = {}): Promise<ZylphApp
   const app = await electron.launch({
     args: ["."],
     cwd: ROOT,
-    env: launchEnv(sandboxHome, options.userDataDir),
+    env: launchEnv(sandboxHome, options.userDataDir, options.startupScan === true),
     timeout: 30_000,
   });
 

@@ -793,6 +793,7 @@ div.art { background: var(--raise); box-shadow: inset 0 0 0 1px var(--rule-soft)
   font: inherit; font-size: var(--t-12);
 }
 .rail-create input:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 1px; }
+.rail-error { margin: 6px 0 0; font-size: var(--t-11); line-height: 1.4; color: var(--danger); }
 .rail-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .table-playlist .thead,
@@ -837,6 +838,7 @@ div.art { background: var(--raise); box-shadow: inset 0 0 0 1px var(--rule-soft)
   font: inherit; font-size: var(--t-12);
 }
 .track-menu-new .btn { height: 28px; padding: 0 10px; font-size: var(--t-12); }
+.track-menu-error { padding: 2px 8px 6px; font-size: var(--t-11); line-height: 1.4; color: var(--danger); }
 
 /* A chevron flipped for "move up"; the transform must sit on the svg, not on <use>. */
 .icon-up { transform: rotate(180deg); }
@@ -861,6 +863,7 @@ div.art { background: var(--raise); box-shadow: inset 0 0 0 1px var(--rule-soft)
 .page-notice {
   margin: var(--s-3) 0 0; font-size: var(--t-12); color: var(--paper-2);
 }
+.page-error { color: var(--danger); }
 .track-menu-item.is-danger { color: var(--paper-2); }
 .track-menu-item.is-danger:hover { color: var(--danger); }
 .track-menu-confirm {

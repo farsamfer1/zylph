@@ -113,7 +113,7 @@ export function RootList({
                   type="button"
                   className="btn set-action"
                   onClick={() => onRescan(root)}
-                  disabled={scanning}
+                  disabled={scanning || root.available === false}
                   aria-busy={scanning}
                 >
                   Rescan
@@ -149,8 +149,9 @@ export function RootList({
               >
                 <p>
                   Removes this folder and its <span className="mono">{count(root.trackCount)}</span>{" "}
-                  {root.trackCount === 1 ? "track" : "tracks"} from the library. Files on disk are
-                  not touched.
+                  {root.trackCount === 1 ? "track" : "tracks"} from the library. Their playlist
+                  entries, play history and Loved marks are removed too. Files on disk are not
+                  touched.
                 </p>
                 <div className="set-confirm-actions">
                   <button

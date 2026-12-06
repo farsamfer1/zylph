@@ -101,6 +101,12 @@ export class Scanner {
   private idleResolve: ((summary: ScanSummary) => void) | null = null;
   private idleReject: ((error: Error) => void) | null = null;
   private idlePromise: Promise<ScanSummary> | null = null;
+  /**
+   * Identity of the current run. A scan can legitimately start before the previous one has
+   * finished tearing down (the queued watch scan starts from the terminal progress event), so
+   * every late event, teardown and resolution has to prove it still belongs to the live run.
+   */
+  private runToken = 0;
 
   constructor(options: ScannerOptions) {
     this.dbPath = options.dbPath;
@@ -193,11 +199,13 @@ export class Scanner {
       type: "start",
       scanId,
       full: this.full,
+      prune: this.full || request.reconcile === true,
       roots: roots.map((root) => ({ id: root.id, path: root.path })),
     };
+    const token = (this.runToken += 1);
     this.runner = this.workerFactory
-      ? this.createWorkerRunner(this.workerFactory(workerData), startMessage)
-      : this.createInProcessRunner(workerData, startMessage);
+      ? this.createWorkerRunner(this.workerFactory(workerData), startMessage, token)
+      : this.createInProcessRunner(workerData, startMessage, token);
     return this.getStatus();
   }
 
@@ -242,14 +250,19 @@ export class Scanner {
     return this.artCache.sweepUnreferenced(new Set(rows.map((row) => row.rel_path)), olderThanMs);
   }
 
-  private createWorkerRunner(worker: ScanWorkerLike, startMessage: StartMessage): Runner {
+  private createWorkerRunner(worker: ScanWorkerLike, startMessage: StartMessage, token: number): Runner {
+    // Events from a worker whose run has already been superseded must not touch the live one.
+    const current = (): boolean => this.runToken === token;
     worker.on("message", (raw) => {
+      if (!current()) return;
       this.handleEvent(raw as ScanWorkerEvent);
     });
     worker.on("error", (error) => {
+      if (!current()) return;
       this.fail((error as Error | undefined)?.message ?? "scan worker crashed");
     });
     worker.on("exit", () => {
+      if (!current()) return;
       if (this.state !== "idle") this.fail("scan worker exited unexpectedly");
     });
     worker.postMessage(startMessage);
@@ -261,14 +274,22 @@ export class Scanner {
     };
   }
 
-  private createInProcessRunner(workerData: ScanWorkerData, startMessage: StartMessage): Runner {
+  private createInProcessRunner(
+    workerData: ScanWorkerData,
+    startMessage: StartMessage,
+    token: number,
+  ): Runner {
     let cancelRequested = false;
     const channel: ScanWorkerChannel = {
-      post: (event) => this.handleEvent(event),
+      post: (event) => {
+        if (this.runToken !== token) return;
+        this.handleEvent(event);
+      },
       requestArt: (hash, mime, bytes) => this.handleArtRequest(hash, mime, bytes),
       isCancelled: () => cancelRequested || this.state !== "running",
     };
     void runScanPipeline(workerData, startMessage, channel).catch((error: Error) => {
+      if (this.runToken !== token) return;
       this.fail(error?.message ?? "scan failed");
     });
     return {
@@ -342,14 +363,32 @@ export class Scanner {
 
   private async finish(summary: ScanSummary): Promise<void> {
     const db = this.getDatabase();
-    this.lastSummary = summary;
+    // Capture this run's ends before anything else: the terminal progress event below can
+    // start the next scan (the queued watch scan does exactly that), which replaces the
+    // idle promise and the runner. Resolving or closing those would kill the new run.
+    const runner = this.runner;
+    const resolve = this.idleResolve;
     this.lastError = null;
-    this.state = "idle";
     try {
       db.transaction(() => writeScanSummary(db, summary));
     } catch {
       /* metadata is best effort; the index itself is committed */
     }
+    // Delete pruned art rows and their cache files while this run still owns the scanner.
+    // A scan started from the terminal event below shares the main-process database and would
+    // otherwise race this cleanup (a freshly inserted art row could be deleted before the
+    // worker's track references it).
+    try {
+      const orphaned = db.transaction(() => deleteUnreferencedArtRows(db));
+      if (orphaned.length > 0) await this.artCache.remove(orphaned);
+    } catch {
+      /* best effort */
+    }
+    this.lastSummary = summary;
+    this.state = "idle";
+    this.idleResolve = null;
+    this.idleReject = null;
+    this.idlePromise = null;
     const terminalStage = summary.state === "cancelled" ? "cancelled" : "done";
     this.emitProgress(
       {
@@ -369,19 +408,9 @@ export class Scanner {
       },
       true,
     );
-    // Art rows whose tracks were pruned (full scan) lose their files; never fatal.
-    try {
-      const orphaned = db.transaction(() => deleteUnreferencedArtRows(db));
-      if (orphaned.length > 0) await this.artCache.remove(orphaned);
-    } catch {
-      /* best effort */
-    }
-    const resolve = this.idleResolve;
-    this.idleResolve = null;
-    this.idleReject = null;
-    this.idlePromise = null;
-    this.runner?.close();
-    this.runner = null;
+    // Release this run's worker, but only hand back the slot if no newer scan took it.
+    runner?.close();
+    if (this.runner === runner) this.runner = null;
     resolve?.(summary);
   }
 

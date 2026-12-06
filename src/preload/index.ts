@@ -36,6 +36,7 @@ const library: LibraryApi = {
   listFavorites: (query) => invoke(CHANNELS.libraryListFavorites, query),
   isFavorite: (req) => invoke(CHANNELS.libraryFavoriteState, req),
   markTrackMissing: (req) => invoke(CHANNELS.libraryMarkTrackMissing, req),
+  removeTracks: (req) => invoke(CHANNELS.libraryRemoveTracks, req),
   readLyrics: (req) => invoke(CHANNELS.libraryLyrics, req),
   relinkMissing: () => invoke(CHANNELS.libraryRelinkMissing),
   watchStatus: () => invoke(CHANNELS.libraryWatchStatus),

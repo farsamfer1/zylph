@@ -50,6 +50,8 @@ interface UiStore {
   enterMenu(): void;
   exitMenu(): void;
   navigate(view: View): void;
+  /** Drops every history entry for a deleted playlist and leaves the page if it is open. */
+  forgetPlaylist(playlistId: number): void;
   back(): boolean;
   canGoBack(): boolean;
   setNowPlayingTab(tab: InspectorTab): void;
@@ -96,6 +98,19 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       history: [...get().history, current].slice(-MAX_HISTORY),
       // Leaving search clears the query; the search view owns its own state while open.
       searchQuery: view.kind === "search" ? get().searchQuery : "",
+    });
+  },
+
+  forgetPlaylist(playlistId) {
+    const current = get().view;
+    set({
+      history: get().history.filter(
+        (entry) => !(entry.kind === "playlist" && entry.playlistId === playlistId),
+      ),
+      view:
+        current.kind === "playlist" && current.playlistId === playlistId
+          ? { kind: "tracks" }
+          : current,
     });
   },
 

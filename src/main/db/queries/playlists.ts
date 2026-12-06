@@ -338,6 +338,23 @@ export function getPlaylistExportRows(
 }
 
 /**
+ * Rows that may be written to m3u: a real indexed path whose track is not marked missing.
+ * Missing rows keep a stale path in the index; exporting it would hand another player a dead
+ * entry, so the IPC layer counts it as skipped instead.
+ */
+export interface M3uExportSelection {
+  rows: Array<PlaylistExportRow & { path: string }>;
+  skipped: number;
+}
+
+export function selectM3uExportRows(rows: readonly PlaylistExportRow[]): M3uExportSelection {
+  const exportable = rows.filter(
+    (row): row is PlaylistExportRow & { path: string } => row.path !== null && !row.missing,
+  );
+  return { rows: exportable, skipped: rows.length - exportable.length };
+}
+
+/**
  * Maps absolute indexed paths to track ids for m3u import (exact match, chunked).
  * Unmatched paths are simply absent from the map: the index never invents a track.
  */

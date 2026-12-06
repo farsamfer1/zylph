@@ -29,6 +29,8 @@ interface LibraryStore {
   loadingMore: boolean;
   hasMore: boolean;
   error: string | null;
+  /** Non-error status from the last scan request (e.g. skipped unavailable folders). */
+  notice: string | null;
   chip: LibraryChip;
   sort: TrackSort;
   roots: ScanRoot[];
@@ -62,6 +64,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   loadingMore: false,
   hasMore: false,
   error: null,
+  notice: null,
   chip: "all",
   sort: loadLibraryPrefs().defaultSort,
   roots: [],
@@ -151,6 +154,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   },
 
   async addFiles() {
+    set({ error: null, notice: null });
     try {
       const picked = await ipc.roots.pickFiles();
       if (picked.paths.length === 0) return;
@@ -159,7 +163,11 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
       }
       const roots = await ipc.roots.list();
       set({ roots });
-      const scan = await ipc.scan.start({ full: true });
+      const available = roots.filter((root) => root.available !== false);
+      const scan = await ipc.scan.start({
+        full: true,
+        rootIds: available.map((root) => root.id),
+      });
       set({ scan });
     } catch (error) {
       set({ error: message(error) });
@@ -167,12 +175,18 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   },
 
   async addFolder() {
+    set({ error: null, notice: null });
     try {
       const picked = await ipc.roots.pickDirectory();
       if (!picked.path) return;
       const { root } = await ipc.roots.add(picked.path);
-      set({ roots: [...get().roots.filter((r) => r.id !== root.id), root] });
-      const scan = await ipc.scan.start({ full: true });
+      const roots = [...get().roots.filter((r) => r.id !== root.id), root];
+      set({ roots });
+      const available = roots.filter((entry) => entry.available !== false);
+      const scan = await ipc.scan.start({
+        full: true,
+        rootIds: available.map((entry) => entry.id),
+      });
       set({ scan });
     } catch (error) {
       set({ error: message(error) });
@@ -180,9 +194,34 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   },
 
   async rescan() {
+    set({ error: null, notice: null });
     try {
-      const scan = await ipc.scan.start({});
-      set({ scan });
+      // Re-read availability now: a drive can be plugged/unplugged since the last roots list.
+      const roots = await ipc.roots.list();
+      set({ roots });
+      const available = roots.filter((root) => root.available !== false);
+      if (roots.length > 0 && available.length === 0) {
+        set({
+          notice:
+            "No folders are available to scan. Reconnect the drive, or remove the missing folder in Folders.",
+        });
+        return;
+      }
+      if (roots.length === 0) return;
+      // Full, not incremental: a rescan is the user asking for the index to match the disk,
+      // which includes files that were deleted while Zylph was closed. Only a full scan runs
+      // the prune stage that marks vanished tracks missing. Unavailable roots are left alone:
+      // scanning them would find zero files and mark their whole library missing.
+      const scan = await ipc.scan.start({ full: true, rootIds: available.map((root) => root.id) });
+      set({
+        scan,
+        notice:
+          available.length === roots.length
+            ? null
+            : `${roots.length - available.length} unavailable ${
+                roots.length - available.length === 1 ? "folder was" : "folders were"
+              } skipped.`,
+      });
     } catch (error) {
       set({ error: message(error) });
     }

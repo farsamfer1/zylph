@@ -4,6 +4,7 @@
  */
 import type { Track, TrackFilter, TrackPage, TrackQuery, TrackSort } from "../../../shared/types/track";
 import { mapTrackRow, type TrackRow } from "../mappers";
+import type { DatabaseHandle, DbValue } from "../open";
 import { clampLimit, clampOffset } from "./limits";
 
 export interface SqlFragment {
@@ -151,4 +152,29 @@ export function trackCount(db: import("../open").DatabaseHandle, includeMissing 
     )
     .get();
   return Number(row?.total ?? 0);
+}
+
+/**
+ * Hard-deletes rows the user explicitly removed from the library. Cascades to playlist items
+ * and play history (schema FKs); callers clean up now-orphaned albums/artists/art afterwards.
+ * Files on disk are never touched.
+ */
+export function removeTracks(db: DatabaseHandle, ids: readonly number[]): number {
+  const unique = [...new Set(ids)].filter((id) => Number.isInteger(id) && id > 0);
+  if (unique.length === 0) return 0;
+  // SQLite has a variable limit; delete in chunks so "remove all missing" works for 10k rows.
+  let removed = 0;
+  for (let start = 0; start < unique.length; start += 400) {
+    const chunk = unique.slice(start, start + 400);
+    const params: Record<string, DbValue> = {};
+    const placeholders = chunk.map((id, index) => {
+      params[`id${index}`] = id;
+      return `:id${index}`;
+    });
+    const result = db
+      .prepare(`DELETE FROM tracks WHERE id IN (${placeholders.join(", ")})`)
+      .run(params);
+    removed += Number(result.changes);
+  }
+  return removed;
 }

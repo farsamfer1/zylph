@@ -100,6 +100,11 @@ export interface ScanProgress {
 
 export interface ScanRequest {
   full?: boolean;
+  /**
+   * Incremental scan that also runs the prune stage. Used for startup reconciliation: it is
+   * cheap (unchanged files are stamped, not re-extracted) but still marks vanished files missing.
+   */
+  reconcile?: boolean;
   rootIds?: Id[];
 }
 
@@ -124,7 +129,7 @@ export interface ScanSummary {
 }
 
 export type ScanWorkerRequest =
-  | { type: "start"; scanId: number; full: boolean; roots: Array<{ id: Id; path: string }> }
+  | { type: "start"; scanId: number; full: boolean; prune: boolean; roots: Array<{ id: Id; path: string }> }
   | { type: "cancel" }
   | { type: "artAck"; hash: string; artId: Id | null };
 

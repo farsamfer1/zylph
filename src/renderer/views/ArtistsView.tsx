@@ -31,6 +31,7 @@ export function ArtistsView() {
   const roots = useLibrary((state) => state.roots);
   const addFolder = useLibrary((state) => state.addFolder);
   const rescan = useLibrary((state) => state.rescan);
+  const notice = useLibrary((state) => state.notice);
   const scan = useLibrary((state) => state.scan);
   // A finished scan is the only moment the catalogue changes underneath an open list.
   const lastScanAt = useLibrary((state) => state.stats?.lastScanAt ?? null);
@@ -83,6 +84,12 @@ export function ArtistsView() {
           ) : null}
         </div>
       </div>
+
+      {notice ? (
+        <p className="page-notice" role="status">
+          {notice}
+        </p>
+      ) : null}
 
       {state.status === "error" ? (
         <div className="stage-empty">

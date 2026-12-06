@@ -137,11 +137,24 @@ export interface OrphanCleanupResult {
   artRelPaths: string[];
 }
 
+export interface OrphanCleanupOptions {
+  /**
+   * Delete unreferenced `art` rows (default). The scan worker turns this off: it has no access
+   * to the art cache directory, so deleting the rows there would strand the cache files with
+   * nothing left to name them. The main process deletes those rows after the scan instead and
+   * unlinks the files it gets back.
+   */
+  art?: boolean;
+}
+
 /**
  * Deletes albums/artists/art with no remaining references. Runs after prune, never touches
  * user files (only rows and cached art files).
  */
-export function cleanupOrphans(db: DatabaseHandle): OrphanCleanupResult {
+export function cleanupOrphans(
+  db: DatabaseHandle,
+  options: OrphanCleanupOptions = {},
+): OrphanCleanupResult {
   const albums = db
     .prepare(
       "DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL)",
@@ -154,14 +167,17 @@ export function cleanupOrphans(db: DatabaseHandle): OrphanCleanupResult {
          AND id NOT IN (SELECT album_artist_id FROM albums WHERE album_artist_id IS NOT NULL)`,
     )
     .run();
-  const removedArt = db
-    .prepare(
-      `DELETE FROM art
-       WHERE id NOT IN (SELECT art_id FROM tracks WHERE art_id IS NOT NULL)
-         AND id NOT IN (SELECT art_id FROM albums WHERE art_id IS NOT NULL)
-       RETURNING rel_path`,
-    )
-    .all() as Array<{ rel_path: string }>;
+  const removedArt =
+    options.art === false
+      ? []
+      : (db
+          .prepare(
+            `DELETE FROM art
+             WHERE id NOT IN (SELECT art_id FROM tracks WHERE art_id IS NOT NULL)
+               AND id NOT IN (SELECT art_id FROM albums WHERE art_id IS NOT NULL)
+             RETURNING rel_path`,
+          )
+          .all() as Array<{ rel_path: string }>);
   return {
     albumsRemoved: albums.changes,
     artistsRemoved: artists.changes,
@@ -175,11 +191,12 @@ export function pruneAndCleanup(
   db: DatabaseHandle,
   roots: readonly number[],
   scanId: number,
+  options: OrphanCleanupOptions = {},
 ): { tracksRemoved: number } & OrphanCleanupResult {
   return db.transaction(() => {
     let tracksRemoved = 0;
     for (const rootId of roots) tracksRemoved += pruneUnseenTracks(db, rootId, scanId);
-    const cleanup = cleanupOrphans(db);
+    const cleanup = cleanupOrphans(db, options);
     return { tracksRemoved, ...cleanup };
   });
 }

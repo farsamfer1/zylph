@@ -15,7 +15,7 @@ import type { ArtistQuery } from "../../shared/types/artist";
 import type { IdRequest } from "../../shared/types/common";
 import type { ScanRequest } from "../../shared/types/scan";
 import type { SearchQuery } from "../../shared/types/search";
-import type { TrackQuery } from "../../shared/types/track";
+import type { TrackQuery, TrackRemoveRequest, TrackRemoveResult } from "../../shared/types/track";
 import type { LyricsResult } from "../../shared/types/lyrics";
 import type { RelinkOutcome } from "../../shared/types/relink";
 import type { WatchStatus } from "../../shared/types/scan";
@@ -76,6 +76,9 @@ export function registerLibraryIpc({
   invoke<void, LibraryStats>(CHANNELS.libraryGetStats, () => service.getStats());
   invoke<TrackQuery, unknown>(CHANNELS.libraryQueryTracks, (req) => service.queryTracks(req));
   invoke<IdRequest, unknown>(CHANNELS.libraryGetTrack, (req) => service.getTrack(req.id));
+  invoke<TrackRemoveRequest, TrackRemoveResult>(CHANNELS.libraryRemoveTracks, (req) =>
+    service.removeTracks(req.ids),
+  );
   invoke<AlbumQuery, unknown>(CHANNELS.libraryListAlbums, (req) => service.listAlbums(req));
   invoke<IdRequest, unknown>(CHANNELS.libraryGetAlbum, (req) => service.getAlbum(req.id));
   invoke<ArtistQuery, unknown>(CHANNELS.libraryListArtists, (req) => service.listArtists(req));
@@ -139,8 +142,8 @@ export function registerLibraryIpc({
     onRootsChanged?.();
     return result;
   });
-  invoke<IdRequest, RootRemoveResult>(CHANNELS.rootsRemove, (req) => {
-    const result = { removed: service.removeRoot(req.id) };
+  invoke<IdRequest, RootRemoveResult>(CHANNELS.rootsRemove, async (req) => {
+    const result = { removed: await service.removeRoot(req.id) };
     onRootsChanged?.();
     return result;
   });

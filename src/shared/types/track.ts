@@ -65,3 +65,14 @@ export interface TrackQuery {
 }
 
 export type TrackPage = Page<Track>;
+
+/** The user explicitly removed these rows from the index (files on disk are untouched). */
+export interface TrackRemoveRequest {
+  ids: Id[];
+}
+
+export interface TrackRemoveResult {
+  removed: number;
+  albumsRemoved: number;
+  artistsRemoved: number;
+}

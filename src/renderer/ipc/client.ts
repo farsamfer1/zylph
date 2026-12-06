@@ -64,6 +64,7 @@ export const ipc = {
     exportM3u: (req: PlaylistExportM3uRequest) => unwrap(bridge().playlists.exportM3u(req)),
   },
   markMissing: (id: number) => unwrap(bridge().library.markTrackMissing({ id })),
+  removeTracks: (ids: number[]) => unwrap(bridge().library.removeTracks({ ids })),
   lyrics: (id: number) => unwrap(bridge().library.readLyrics({ id })),
   relinkMissing: () => unwrap(bridge().library.relinkMissing()),
   watchStatus: () => unwrap(bridge().library.watchStatus()),

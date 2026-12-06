@@ -24,7 +24,13 @@ import type {
   WatchStatus,
 } from "./types/scan";
 import type { SearchQuery, SearchResults } from "./types/search";
-import type { Track, TrackPage, TrackQuery } from "./types/track";
+import type {
+  Track,
+  TrackPage,
+  TrackQuery,
+  TrackRemoveRequest,
+  TrackRemoveResult,
+} from "./types/track";
 import type {
   FavoritePage,
   FavoriteQuery,
@@ -79,6 +85,7 @@ export const CHANNELS = {
   libraryGetStats: "library:get-stats",
   libraryRevealTrack: "library:reveal-track",
   libraryMarkTrackMissing: "library:mark-track-missing",
+  libraryRemoveTracks: "library:remove-tracks",
   // --- lyrics, relink, folder watching ---
   libraryLyrics: "library:lyrics",
   libraryRelinkMissing: "library:relink-missing",
@@ -189,6 +196,7 @@ export interface LibraryInvokeChannels {
   "library.getStats": { req: void; res: LibraryStats };
   "library.revealTrack": { req: IdRequest; res: MutationResult };
   "library.markTrackMissing": { req: IdRequest; res: MutationResult };
+  "library.removeTracks": { req: TrackRemoveRequest; res: TrackRemoveResult };
   "library.readLyrics": { req: IdRequest; res: LyricsResult | null };
   "library.relinkMissing": { req: void; res: RelinkOutcome };
   "library.watchStatus": { req: void; res: WatchStatus };
@@ -228,6 +236,8 @@ export interface LibraryApi {
   getStats(): Promise<WireResult<LibraryStats>>;
   revealTrack(req: IdRequest): Promise<WireResult<MutationResult>>;
   markTrackMissing(req: IdRequest): Promise<WireResult<MutationResult>>;
+  /** Explicitly forget rows from the index; files on disk are untouched. */
+  removeTracks(req: TrackRemoveRequest): Promise<WireResult<TrackRemoveResult>>;
   /** Timed lyrics from a sidecar `.lrc` next to the track, or null when it has none. */
   readLyrics(req: IdRequest): Promise<WireResult<LyricsResult | null>>;
   /** Opens a folder picker and points missing rows at matching files inside it. */

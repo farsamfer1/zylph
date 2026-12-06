@@ -176,6 +176,9 @@ export function TrackTable({
     if (selected.size > 0) clearSelection();
     selectionAnchor.current = index;
     setActiveIndex(index);
+    // A missing row has no file to play; clicking it selects it for the row menu instead of
+    // starting playback that can only fail with an "unreadable file" error.
+    if (track.missing) return;
     void playTracks(tracks, index, "library");
   };
 
@@ -184,23 +187,25 @@ export function TrackTable({
     return { ids: items.map((track) => track.id), items };
   };
 
+  // Missing rows are manageable but not playable; bulk actions leave them out rather than
+  // queueing items that can only fail at load time.
+  const playableSelection = (): Track[] => selectedInOrder().filter((track) => !track.missing);
+
   const bulkPlay = (): void => {
-    const { items } = bulk();
+    const items = playableSelection();
     if (items.length === 0) return;
     clearSelection();
     void playTracks(items, 0, "library");
   };
 
   const bulkQueue = (): void => {
-    const { items } = bulk();
-    for (const track of items) enqueue(queueItemFromTrack(track));
+    for (const track of playableSelection()) enqueue(queueItemFromTrack(track));
     clearSelection();
   };
 
   const bulkPlayNext = (): void => {
-    const { items } = bulk();
     // Insert in reverse so the first selected track ends up first in line.
-    for (const track of [...items].reverse()) playNextItem(queueItemFromTrack(track));
+    for (const track of playableSelection().reverse()) playNextItem(queueItemFromTrack(track));
     clearSelection();
   };
 
@@ -355,7 +360,8 @@ export function TrackTable({
         moveActive(tracks.length - 1);
         break;
       case "Enter": {
-        if (tracks[activeIndex]) {
+        const active = tracks[activeIndex];
+        if (active && !active.missing) {
           consume();
           void playTracks(tracks, activeIndex, "library");
         }
@@ -664,6 +670,7 @@ export function TrackTable({
                     <div className="t-sub">
                       {track.artistName || "Unknown artist"}
                       {badge ? <span className="badge-hi">{badge}</span> : null}
+                      {track.missing ? <span className="badge-missing">Missing</span> : null}
                     </div>
                   </div>
                 </div>

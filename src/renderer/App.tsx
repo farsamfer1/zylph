@@ -56,6 +56,9 @@ function Rail() {
   const view = useUiStore((state) => state.view);
   const navigate = useUiStore((state) => state.navigate);
   const playlists = usePlaylists((state) => state.playlists);
+  const playlistError = usePlaylists((state) => state.error);
+  const playlistErrorScope = usePlaylists((state) => state.errorScope);
+  const clearPlaylistError = usePlaylists((state) => state.clearError);
   const createPlaylist = usePlaylists((state) => state.create);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState("");
@@ -126,7 +129,10 @@ function Rail() {
           className="rail-add"
           aria-label="New playlist"
           data-tip="New playlist"
-          onClick={() => setCreating((open) => !open)}
+          onClick={() => {
+            clearPlaylistError();
+            setCreating((open) => !open);
+          }}
         >
           <Icon id="i-plus" />
         </button>
@@ -140,9 +146,10 @@ function Rail() {
             const name = draft.trim();
             if (name === "") return;
             void createPlaylist(name).then((created) => {
+              if (!created) return;
               setDraft("");
               setCreating(false);
-              if (created) navigate({ kind: "playlist", playlistId: created.id });
+              navigate({ kind: "playlist", playlistId: created.id });
             });
           }}
         >
@@ -151,14 +158,23 @@ function Rail() {
             value={draft}
             placeholder="Playlist name"
             aria-label="New playlist name"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (playlistError !== null) clearPlaylistError();
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 setCreating(false);
                 setDraft("");
+                clearPlaylistError();
               }
             }}
           />
+          {playlistError !== null && playlistErrorScope === "create" ? (
+            <p className="rail-error" role="alert">
+              {playlistError}
+            </p>
+          ) : null}
         </form>
       ) : null}
 

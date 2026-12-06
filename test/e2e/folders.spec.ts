@@ -189,7 +189,8 @@ test.describe("folders", () => {
       expect(shot.height).toBe(WINDOW.height * 2);
       console.log(`[zylph-e2e] folders: ${shot.file} (${shot.width}x${shot.height}, ${shot.bytes} bytes)`);
 
-      // Per-root "Rescan" runs a real incremental scan through scan.start({rootIds}).
+      // Per-root "Rescan" is a full scan through scan.start({rootIds, full:true}) so deletions
+      // while the app was closed are pruned, not just unchanged files stamped.
       await run.page.getByRole("button", { name: "Rescan", exact: true }).click();
       await expect(scanSection.locator(".set-figures").first()).toContainText("0 added", {
         timeout: 20_000,

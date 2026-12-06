@@ -331,4 +331,108 @@ test.describe("library index", () => {
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
+
+
+  test("a rescan after a restart prunes files deleted while closed, and missing rows can be removed", async () => {
+    const sandboxHome = mkdtempSync(join(tmpdir(), "zylph-e2e-reconcile-home-"));
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "zylph-e2e-reconcile-music-"));
+    const musicDir = join(fixtureRoot, "music");
+    makeFixtureLibrary(musicDir, 6);
+
+    const scanFolder = async (page: import("@playwright/test").Page): Promise<void> => {
+      const scan = await page.evaluate(async (rootPath: string) => {
+        const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+        const added = await bridge.roots.add({ path: rootPath });
+        if (!added.ok) return { ok: false as const, error: `roots.add: ${added.error}` };
+        const started = await bridge.scan.start({ full: true });
+        if (!started.ok) return { ok: false as const, error: `scan.start: ${started.error}` };
+        const deadline = Date.now() + 40_000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const status = await bridge.scan.getStatus();
+          if (status.ok && status.value.state === "idle" && status.value.lastSummary) {
+            return { ok: true as const, summary: status.value.lastSummary };
+          }
+        }
+        return { ok: false as const, error: "scan did not finish" };
+      }, musicDir);
+      expect(scan.ok, JSON.stringify(scan)).toBe(true);
+    };
+
+    const first = await launchZylph({ sandboxHome });
+    try {
+      await waitForLog(first, BRIDGE_LOG);
+      await scanFolder(first.page);
+      await first.page.waitForSelector(".rows-inner .row .t-title", { timeout: 20_000 });
+      await expect(first.page.locator(".rows-inner .row")).toHaveCount(6);
+    } finally {
+      await first.close();
+    }
+
+    // Delete half the library while the app is not running.
+    for (let index = 1; index <= 3; index += 1) {
+      rmSync(join(musicDir, `track-${String(index).padStart(2, "0")}.mp3`));
+    }
+
+    const second = await launchZylph({ sandboxHome });
+    try {
+      await waitForLog(second, BRIDGE_LOG);
+      await second.page.waitForSelector(".rows-inner .row .t-title", { timeout: 20_000 });
+      await expect(second.page.locator(".rows-inner .row")).toHaveCount(6);
+
+      // Every entry exposes the removal action in its three-dot menu, not only missing rows.
+      const firstRow = second.page.locator(".rows-inner .row").first();
+      await firstRow.hover();
+      await firstRow.locator(".row-menu").click();
+      await expect(second.page.getByRole("menuitem", { name: "Remove from library…" })).toBeVisible();
+      await second.page.keyboard.press("Escape");
+
+      // The UI Rescan must be a full reconciliation: only then does the prune stage mark the
+      // vanished files missing. An incremental rescan leaves stale, unplayable rows behind.
+      const previousScanId = await second.page.evaluate(async () => {
+        const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+        const status = await bridge.scan.getStatus();
+        return status.ok ? (status.value.lastSummary?.scanId ?? 0) : 0;
+      });
+      await second.page.getByRole("button", { name: "Rescan", exact: true }).click();
+      await second.page.waitForFunction(
+        async (previous) => {
+          const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+          const status = await bridge.scan.getStatus();
+          return (
+            status.ok &&
+            status.value.state === "idle" &&
+            (status.value.lastSummary?.scanId ?? 0) > previous &&
+            (status.value.lastSummary?.tracksRemoved ?? 0) >= 3
+          );
+        },
+        previousScanId,
+        { timeout: 60_000 },
+      );
+
+      await expect.poll(async () => second.page.locator(".rows-inner .row").count()).toBe(3);
+
+      // The three missing rows live behind the Missing filter; remove one explicitly.
+      await second.page.getByRole("button", { name: "Missing", exact: true }).click();
+      await expect(second.page.locator(".rows-inner .row")).toHaveCount(3);
+      const firstMissing = second.page.locator(".rows-inner .row").first();
+      await firstMissing.hover();
+      await firstMissing.locator(".row-menu").click();
+      await second.page.getByRole("menuitem", { name: "Remove from library…" }).click();
+      await second.page.locator(".track-menu").getByRole("button", { name: "Remove", exact: true }).click();
+      await expect.poll(async () => second.page.locator(".rows-inner .row").count()).toBe(2);
+
+      const stats = await second.page.evaluate(async () => {
+        const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+        const result = await bridge.library.getStats();
+        return result.ok ? result.value : null;
+      });
+      expect(stats?.missingCount).toBe(2);
+      expect(stats?.trackCount).toBe(3);
+    } finally {
+      await second.close();
+      rmSync(sandboxHome, { recursive: true, force: true });
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  });
 });

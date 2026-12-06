@@ -43,6 +43,8 @@ export interface StartMessage {
   type: "start";
   scanId: number;
   full: boolean;
+  /** Run the prune stage after diff/extract: true for full and reconcile scans. */
+  prune: boolean;
   roots: Array<{ id: number; path: string }>;
 }
 
@@ -342,8 +344,12 @@ export async function runScanPipeline(
     // ---- prune --------------------------------------------------------------------
     stage = "prune";
     emit(true);
-    if (start.full) {
-      const cleanup = db.transaction(() => pruneAndCleanup(db as DatabaseHandle, rootIds, start.scanId));
+    if (start.prune) {
+      // `art: false`: the cache files live next to the main process, which deletes the
+      // unreferenced rows after the scan and unlinks the paths it gets back.
+      const cleanup = db.transaction(() =>
+        pruneAndCleanup(db as DatabaseHandle, rootIds, start.scanId, { art: false }),
+      );
       counters.tracksRemoved = cleanup.tracksRemoved;
     }
     emit(true);

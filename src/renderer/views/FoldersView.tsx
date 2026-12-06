@@ -311,7 +311,7 @@ function ScanSection({
                 <b>{count(summary.tracksAdded)}</b> added
               </span>
               <span>
-                <b>{count(summary.tracksRemoved)}</b> removed
+                <b>{count(summary.tracksRemoved)}</b> missing
               </span>
               {summary.skipped > 0 ? (
                 <span>
@@ -421,10 +421,11 @@ export function FoldersView() {
   };
 
   const rescanRoot = async (root: ScanRoot): Promise<void> => {
-    if (scanning) return;
+    if (scanning || root.available === false) return;
     setError(null);
     try {
-      const status = await ipc.scan.start({ rootIds: [root.id] });
+      // Full scan: a per-folder rescan must also notice files deleted while the app was closed.
+      const status = await ipc.scan.start({ rootIds: [root.id], full: true });
       useLibrary.setState({ scan: status });
     } catch (caught) {
       setError(`Couldn't start the scan. ${message(caught)}`);

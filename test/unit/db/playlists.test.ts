@@ -19,6 +19,7 @@ import {
   removePlaylistItems,
   renamePlaylist,
   resolveTrackIdsByPaths,
+  selectM3uExportRows,
 } from "../../../src/main/db/queries/playlists";
 import { entriesFromTracks, parseM3u, serializeM3u } from "../../../src/main/playlists/m3u";
 import { createTempWorkspace, openTestDatabase, percentile } from "../../fixtures/harness";
@@ -436,6 +437,25 @@ describe("m3u export/import through the data layer", () => {
     );
     expect(inserted?.added).toBe(trackIds.length);
     expect(itemTrackIds(db, imported.id)).toEqual(trackIds);
+  });
+
+  it("selects only present tracks for export and counts the rest as skipped", () => {
+    const { db, trackIds } = fixture;
+    const playlist = createPlaylist(db, "Export selection", T0);
+    addPlaylistTracks(db, playlist.id, trackIds.slice(0, 3), {});
+    db.prepare("UPDATE tracks SET missing = 1 WHERE id = :id").run({ id: idAt(trackIds, 0) });
+
+    db.pragma("foreign_keys = OFF");
+    try {
+      db.prepare("DELETE FROM tracks WHERE id = :id").run({ id: idAt(trackIds, 1) });
+    } finally {
+      db.pragma("foreign_keys = ON");
+    }
+
+    const selection = selectM3uExportRows(getPlaylistExportRows(db, playlist.id) ?? []);
+    expect(selection.rows.map((row) => row.trackId)).toEqual([idAt(trackIds, 2)]);
+    expect(selection.rows.every((row) => row.path.length > 0)).toBe(true);
+    expect(selection.skipped).toBe(2);
   });
 
   it("reports missing tracks honestly: path still exported, unresolved paths absent from the map", () => {

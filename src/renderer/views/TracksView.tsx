@@ -188,6 +188,7 @@ export function TracksView() {
     stats,
     loading,
     error,
+    notice,
     chip,
     sort,
     roots,
@@ -226,10 +227,14 @@ export function TracksView() {
   const playingIndex = playingTrackId === null ? -1 : tracks.findIndex((track) => track.id === playingTrackId);
 
   const scanning = scan?.state === "running" || scan?.state === "cancelling";
-  // "Empty" has two very different meanings: the library itself is empty (no folders/counts),
-  // or a filter simply matched nothing. Only the first hides the controls.
-  const libraryEmpty = !loading && (stats?.trackCount ?? 0) === 0;
-  const filterEmpty = !loading && !libraryEmpty && total === 0;
+  const trackCount = stats?.trackCount ?? 0;
+  const missingCount = stats?.missingCount ?? 0;
+  // "Empty" has three meanings: the library has no folders/tracks, every indexed track is
+  // missing (the index still exists and must stay reachable through Missing), or a filter
+  // simply matched nothing. Only the first hides the controls.
+  const allMissing = !loading && trackCount === 0 && missingCount > 0;
+  const libraryEmpty = !loading && trackCount === 0 && !allMissing;
+  const filterEmpty = !loading && !libraryEmpty && !(allMissing && chip === "all") && total === 0;
   const activeChip = CHIPS.find((option) => option.id === chip) ?? CHIPS[0];
   const empty = libraryEmpty;
 
@@ -239,13 +244,19 @@ export function TracksView() {
         <div>
           <div className="eyebrow">Library</div>
           <h1 className="page-title">All tracks</h1>
-          {stats && stats.trackCount > 0 ? (
+          {stats && (stats.trackCount > 0 || stats.missingCount > 0) ? (
             <div className="page-meta">
-              <span>{plural(stats.trackCount, "track")}</span>
-              <span className="sep">/</span>
-              <span>{plural(stats.albumCount, "album")}</span>
-              <span className="sep">/</span>
-              <span>{formatSpan(stats.totalDurationMs)}</span>
+              {stats.trackCount > 0 ? (
+                <>
+                  <span>{plural(stats.trackCount, "track")}</span>
+                  <span className="sep">/</span>
+                  <span>{plural(stats.albumCount, "album")}</span>
+                  <span className="sep">/</span>
+                  <span>{formatSpan(stats.totalDurationMs)}</span>
+                </>
+              ) : (
+                <span>{plural(stats.missingCount, "missing track")}</span>
+              )}
             </div>
           ) : null}
         </div>
@@ -267,6 +278,12 @@ export function TracksView() {
           )}
         </div>
       </div>
+
+      {notice ? (
+        <p className="page-notice" role="status">
+          {notice}
+        </p>
+      ) : null}
 
       {libraryEmpty ? null : (
         <div className="toolbar">
@@ -309,6 +326,22 @@ export function TracksView() {
         <div className="stage-empty">
           <div className="es-title">The library could not be read</div>
           <p className="es-sub">{error}</p>
+        </div>
+      ) : allMissing && chip === "all" ? (
+        <div className="stage-empty">
+          <div className="es-title">Everything is missing</div>
+          <p className="es-sub">
+            Every track in the index is missing from its folder. Reconnect the drive and rescan,
+            or open Missing to remove entries you no longer want.
+          </p>
+          <div className="es-actions">
+            <button className="btn btn-primary" onClick={() => void rescan()} disabled={scanning}>
+              Rescan
+            </button>
+            <button className="btn btn-ghost" onClick={() => void setChip("missing")}>
+              Show missing tracks
+            </button>
+          </div>
         </div>
       ) : filterEmpty ? (
         <div className="stage-empty">

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Cover } from "../components/Cover";
 import type { PlaylistItem } from "../../shared/types/playlist";
 import { useMenuKeys } from "../hooks/useMenuKeys";
 import { ipc } from "../ipc/client";
 import { formatDuration, plural } from "../lib/format";
+import { clampMenuPosition } from "../lib/menuPosition";
 import { playableItems, usePlaylists } from "../stores/playlistStore";
 import { usePlayerStore } from "../stores/playerStore";
 import { useUiStore } from "../stores/uiStore";
@@ -130,6 +132,8 @@ function PlaylistRow({
 
 export function PlaylistView({ playlistId }: { playlistId: number }) {
   const detail = usePlaylists((state) => state.detail);
+  const error = usePlaylists((state) => state.error);
+  const errorScope = usePlaylists((state) => state.errorScope);
   const open = usePlaylists((state) => state.open);
   const refresh = usePlaylists((state) => state.refresh);
   const removeItem = usePlaylists((state) => state.removeItem);
@@ -137,7 +141,9 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
   const remove = usePlaylists((state) => state.remove);
   const rename = usePlaylists((state) => state.rename);
   const currentTrackId = usePlayerStore((state) => state.trackId);
+  const navigate = useUiStore((state) => state.navigate);
   const loadMoreItems = usePlaylists((state) => state.loadMore);
+  const loadAllItems = usePlaylists((state) => state.loadAllItems);
   const loadingMore = usePlaylists((state) => state.loadingMore);
   const [drag, setDrag] = useState<{ itemId: number; index: number } | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; after: boolean } | null>(null);
@@ -145,9 +151,11 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuOpenerRef = useRef<HTMLElement | null>(null);
+  const [menuPlacement, setMenuPlacement] = useState<{ x: number; y: number } | null>(null);
   const onMenuKeyDown = useMenuKeys(menuRef);
 
   useEffect(() => {
@@ -160,6 +168,28 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
     const timer = window.setTimeout(() => setNotice(null), 8_000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  useLayoutEffect(() => {
+    if (!menu) {
+      setMenuPlacement(null);
+      return;
+    }
+    const panel = menuRef.current;
+    if (panel === null) return;
+    const place = (): void => {
+      const rect = panel.getBoundingClientRect();
+      setMenuPlacement(
+        clampMenuPosition(menu.x, menu.y, rect.width, rect.height, {
+          width: window.innerWidth,
+          height: window.innerHeight,
+        }),
+      );
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -194,6 +224,9 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
   const loading = detail === null || detail.playlist.id !== playlistId;
   const items = detail?.items.items ?? [];
   const playable = playableItems(detail).map((item) => item.track).filter((track) => track !== null);
+  // Only disable Play once every item is loaded and none is playable; a later page may still
+  // contain playable tracks, and play() fetches all pages before starting.
+  const noPlayableKnown = playable.length === 0 && items.length >= (detail?.playlist.itemCount ?? 0);
 
   const importM3u = async (): Promise<void> => {
     if (!detail) return;
@@ -234,11 +267,36 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
     await rename(detail.playlist.id, name);
   };
 
-  const play = (shuffle: boolean): void => {
-    if (playable.length === 0) return;
-    const player = usePlayerStore.getState();
-    player.setShuffle(shuffle);
-    void player.playTracks(playable, 0, "playlist");
+  const deletePlaylist = async (): Promise<void> => {
+    if (!detail) return;
+    const playlistIdToDelete = detail.playlist.id;
+    setMenu(null);
+    setConfirmingDelete(false);
+    const deleted = await remove(playlistIdToDelete);
+    if (deleted) useUiStore.getState().forgetPlaylist(playlistIdToDelete);
+  };
+
+  const play = async (shuffle: boolean): Promise<void> => {
+    if (loading || preparing) return;
+    setPreparing(true);
+    setNotice(null);
+    try {
+      const all = await loadAllItems(playlistId);
+      const playableAll = all.flatMap((item) =>
+        item.track !== null && !item.missing ? [item.track] : [],
+      );
+      if (playableAll.length === 0) {
+        setNotice("Nothing in this playlist is playable.");
+        return;
+      }
+      const player = usePlayerStore.getState();
+      player.setShuffle(shuffle);
+      void player.playTracks(playableAll, 0, "playlist");
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setPreparing(false);
+    }
   };
 
   /**
@@ -337,15 +395,17 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
         <div className="head-actions">
           <button
             className="btn btn-primary"
-            disabled={loading || playable.length === 0}
-            onClick={() => play(false)}
+            disabled={loading || preparing || noPlayableKnown}
+            aria-busy={preparing}
+            onClick={() => void play(false)}
           >
             Play
           </button>
           <button
             className="btn btn-ghost"
-            disabled={loading || playable.length === 0}
-            onClick={() => play(true)}
+            disabled={loading || preparing || noPlayableKnown}
+            aria-busy={preparing}
+            onClick={() => void play(true)}
           >
             Shuffle
           </button>
@@ -366,13 +426,26 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
         </div>
       </div>
 
+      {error !== null && errorScope !== "create" ? (
+        <p className="page-notice page-error" role="alert">
+          {error}
+        </p>
+      ) : null}
       {notice ? (
         <p className="page-notice" role="status">
           {notice}
         </p>
       ) : null}
 
-      {loading ? (
+      {loading && error !== null && errorScope !== "create" ? (
+        <div className="stage-empty">
+          <div className="es-title">This playlist is unavailable</div>
+          <p className="es-sub">{error}</p>
+          <button className="btn btn-ghost" onClick={() => navigate({ kind: "tracks" })}>
+            Back to library
+          </button>
+        </div>
+      ) : loading ? (
         <div className="table" aria-busy="true">
           <div className="rows-static">
             {Array.from({ length: 6 }, (_, index) => (
@@ -430,7 +503,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
                   <PlaylistRow
                     item={item}
                     index={index}
-                    total={items.length}
+                    total={detail.playlist.itemCount}
                     currentTrackId={currentTrackId}
                     onRemove={() => void removeItem(playlistId, item.itemId)}
                     onMove={(toIndex) => void moveItem(playlistId, item.itemId, toIndex)}
@@ -443,63 +516,67 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
         </div>
       )}
 
-      {menu ? (
-        <div
-          className="track-menu"
-          style={{ left: menu.x, top: menu.y }}
-          role="menu"
-          aria-label="Playlist actions"
-          ref={menuRef}
-          onKeyDown={onMenuKeyDown}
-        >
-          <button
-            role="menuitem"
-            className="track-menu-item"
-            onClick={() => {
-              setMenu(null);
-              setConfirmingDelete(false);
-              setRenaming(detail?.playlist.name ?? "");
-            }}
-          >
-            Rename playlist…
-          </button>
-          <button role="menuitem" className="track-menu-item" onClick={() => void importM3u()}>
-            Import m3u into playlist…
-          </button>
-          <button role="menuitem" className="track-menu-item" onClick={() => void exportM3u()}>
-            Export as m3u…
-          </button>
-          <div className="track-menu-divider" />
-          {confirmingDelete ? (
-            <div className="track-menu-confirm">
-              <span>Delete this playlist? The files stay on disk.</span>
-              <div className="track-menu-confirm-actions">
-                <button className="btn btn-ghost" onClick={() => setConfirmingDelete(false)}>
-                  Keep
-                </button>
+      {menu
+        ? createPortal(
+            <div
+              className="track-menu"
+              style={
+                menuPlacement === null
+                  ? { left: menu.x, top: menu.y }
+                  : { left: menuPlacement.x, top: menuPlacement.y }
+              }
+              role="menu"
+              aria-label="Playlist actions"
+              ref={menuRef}
+              onKeyDown={onMenuKeyDown}
+            >
+              <button
+                role="menuitem"
+                className="track-menu-item"
+                onClick={() => {
+                  setMenu(null);
+                  setConfirmingDelete(false);
+                  setRenaming(detail?.playlist.name ?? "");
+                }}
+              >
+                Rename playlist…
+              </button>
+              <button role="menuitem" className="track-menu-item" onClick={() => void importM3u()}>
+                Import m3u into playlist…
+              </button>
+              <button role="menuitem" className="track-menu-item" onClick={() => void exportM3u()}>
+                Export as m3u…
+              </button>
+              <div className="track-menu-divider" />
+              {confirmingDelete ? (
+                <div className="track-menu-confirm">
+                  <span>Delete this playlist? The files stay on disk.</span>
+                  <div className="track-menu-confirm-actions">
+                    <button
+                      className="btn btn-ghost"
+                      autoFocus
+                      onClick={() => setConfirmingDelete(false)}
+                    >
+                      Keep
+                    </button>
+                    <button className="btn btn-danger" onClick={() => void deletePlaylist()}>
+                      Delete playlist
+                    </button>
+                  </div>
+                </div>
+              ) : (
                 <button
-                  className="btn btn-danger"
-                  onClick={() => {
-                    setMenu(null);
-                    setConfirmingDelete(false);
-                    if (detail) void remove(detail.playlist.id);
-                  }}
+                  role="menuitem"
+                  className="track-menu-item is-danger"
+                  onClick={() => setConfirmingDelete(true)}
                 >
                   Delete playlist
                 </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              role="menuitem"
-              className="track-menu-item is-danger"
-              onClick={() => setConfirmingDelete(true)}
-            >
-              Delete playlist
-            </button>
-          )}
-        </div>
-      ) : null}
+              )}
+            </div>,
+            document.body,
+          )
+        : null}
     </main>
   );
 }

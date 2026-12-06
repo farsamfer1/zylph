@@ -1,6 +1,6 @@
 {
   "name": "zylph",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Local-first desktop music player",
   "author": {
@@ -63,5 +63,6 @@
     "desktop",
     "linux",
     "windows"
-  ]
+  ],
+  "desktopName": "io.zylph.player"
 }

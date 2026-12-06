@@ -36,6 +36,9 @@ asarUnpack:
 npmRebuild: false
 
 linux:
+  # Match the installed .desktop filename and Electron's Linux app_id / WM_CLASS so docks and
+  # taskbars associate windows with the launcher instead of showing a duplicate icon.
+  syncDesktopName: true
   target:
     - target: AppImage
       arch:
@@ -53,7 +56,7 @@ linux:
   vendor: Zylph
   desktop:
     entry:
-      StartupWMClass: Zylph
+      StartupWMClass: io.zylph.player
       Keywords: music;player;audio;local;offline;
 
 appImage:

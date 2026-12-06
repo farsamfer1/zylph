@@ -10,7 +10,9 @@ import { ipc } from "../ipc/client";
 
 const PAGE = 500;
 
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** Tagged IPC failures arrive as `CODE: message`; the playlist UI shows the human half. */
+const message = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).replace(/^[A-Z_]+:\s*/, "");
 
 interface PlaylistStore {
   playlists: PlaylistSummary[];
@@ -19,14 +21,20 @@ interface PlaylistStore {
   /** True while the next page of the open playlist is in flight. */
   loadingMore: boolean;
   error: string | null;
+  /** Which surface should show the error: playlist actions or playlist creation. */
+  errorScope: "playlist" | "create" | null;
 
+  /** Clears the last playlist error (shown by the playlist page / rail / track menu). */
+  clearError(): void;
   refresh(): Promise<void>;
   open(playlistId: number): Promise<void>;
   /** Appends the next page of the open playlist's items (playlists can exceed one page). */
   loadMore(playlistId: number): Promise<void>;
+  /** Reads every page of the open playlist; Play/Shuffle must not stop at the first page. */
+  loadAllItems(playlistId: number): Promise<PlaylistItem[]>;
   create(name: string): Promise<PlaylistSummary | null>;
-  rename(playlistId: number, name: string): Promise<void>;
-  remove(playlistId: number): Promise<void>;
+  rename(playlistId: number, name: string): Promise<boolean>;
+  remove(playlistId: number): Promise<boolean>;
   addTracks(playlistId: number, trackIds: readonly number[]): Promise<number>;
   removeItem(playlistId: number, itemId: number): Promise<void>;
   moveItem(playlistId: number, itemId: number, toIndex: number): Promise<void>;
@@ -34,9 +42,14 @@ interface PlaylistStore {
 }
 
 export const usePlaylists = create<PlaylistStore>()((set, get) => {
+  /** Monotonic request id: a slow response for an older playlist must not replace the open one. */
+  let openToken = 0;
+  const fetchDetail = (playlistId: number): Promise<PlaylistDetail | null> =>
+    ipc.playlists.get({ playlistId, offset: 0, limit: PAGE });
   const reloadDetail = async (playlistId: number): Promise<void> => {
-    const detail = await ipc.playlists.get({ playlistId, offset: 0, limit: PAGE });
-    set({ detail });
+    const detail = await fetchDetail(playlistId);
+    // Only apply if this playlist is still the open one when the response arrives.
+    if (get().detail?.playlist.id === playlistId) set({ detail });
   };
 
   return {
@@ -45,22 +58,29 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
     loading: true,
     loadingMore: false,
     error: null,
+    errorScope: null,
+
+    clearError() {
+      set({ error: null, errorScope: null });
+    },
 
     async refresh() {
       try {
         const page = await ipc.playlists.list(0, 200);
         set({ playlists: page.items, loading: false });
       } catch (error) {
-        set({ loading: false, error: message(error) });
+        set({ loading: false, error: message(error), errorScope: "playlist" });
       }
     },
 
     async open(playlistId) {
-      set({ detail: null, loadingMore: false });
+      const token = (openToken += 1);
+      set({ detail: null, loadingMore: false, error: null, errorScope: null });
       try {
-        await reloadDetail(playlistId);
+        const detail = await fetchDetail(playlistId);
+        if (token === openToken) set({ detail });
       } catch (error) {
-        set({ error: message(error) });
+        if (token === openToken) set({ error: message(error), errorScope: "playlist" });
       }
     },
 
@@ -87,50 +107,77 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
           loadingMore: false,
         });
       } catch (error) {
-        set({ loadingMore: false, error: message(error) });
+        set({ loadingMore: false, error: message(error), errorScope: "playlist" });
       }
     },
 
     async create(name) {
+      set({ error: null, errorScope: null });
       try {
         const created = await ipc.playlists.create({ name });
-        set({ playlists: [...get().playlists, created] });
+        // Re-read the database's order instead of appending: the rail is alphabetical.
+        await get().refresh();
         return created;
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "create" });
         return null;
       }
     },
 
     async rename(playlistId, name) {
+      set({ error: null, errorScope: null });
       try {
         const updated = await ipc.playlists.rename({ playlistId, name });
         set({ playlists: get().playlists.map((list) => (list.id === playlistId ? updated : list)) });
         await reloadDetail(playlistId);
+        return true;
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
+        return false;
       }
     },
 
     async remove(playlistId) {
+      set({ error: null, errorScope: null });
       try {
         await ipc.playlists.remove({ playlistId });
         set({ playlists: get().playlists.filter((list) => list.id !== playlistId), detail: null });
+        return true;
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
+        return false;
       }
     },
 
     async addTracks(playlistId, trackIds) {
+      set({ error: null, errorScope: null });
       try {
         const result = await ipc.playlists.addTracks({ playlistId, trackIds: [...trackIds] });
         await get().refresh();
         if (get().detail?.playlist.id === playlistId) await reloadDetail(playlistId);
         return result.added;
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
         return 0;
       }
+    },
+
+    async loadAllItems(playlistId) {
+      const detail = get().detail;
+      if (detail === null || detail.playlist.id !== playlistId) return [];
+      let items = detail.items.items;
+      let total = detail.items.total;
+      const seen = new Set(items.map((item) => item.itemId));
+      while (items.length < total) {
+        const page = await ipc.playlists.get({ playlistId, offset: items.length, limit: PAGE });
+        if (page === null) break;
+        const fresh = page.items.items.filter((item) => !seen.has(item.itemId));
+        if (fresh.length === 0) break;
+        for (const item of fresh) seen.add(item.itemId);
+        items = [...items, ...fresh];
+        total = page.items.total;
+      }
+      return items;
     },
 
     async removeItem(playlistId, itemId) {
@@ -139,7 +186,7 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
         await reloadDetail(playlistId);
         await get().refresh();
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
       }
     },
 
@@ -148,7 +195,7 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
         await ipc.playlists.moveItem({ playlistId, itemId, toIndex });
         await reloadDetail(playlistId);
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
       }
     },
 
@@ -158,12 +205,16 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
         await reloadDetail(playlistId);
         await get().refresh();
       } catch (error) {
-        set({ error: message(error) });
+        set({ error: message(error), errorScope: "playlist" });
       }
     },
   };
 });
 
-/** Items that still point at a playable track, in stored order. */
+/**
+ * Items that still point at a playable track, in stored order. Missing entries stay in the
+ * playlist (and are rendered as missing), but queueing them can only fail at load time, so
+ * Play/Shuffle count and start only the items with a file behind them.
+ */
 export const playableItems = (detail: PlaylistDetail | null): PlaylistItem[] =>
-  (detail?.items.items ?? []).filter((item) => item.track !== null);
+  (detail?.items.items ?? []).filter((item) => item.track !== null && !item.missing);

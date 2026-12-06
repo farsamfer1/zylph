@@ -23,6 +23,7 @@ import { registerLibraryIpc } from "./ipc/library";
 import { registerHistoryIpc } from "./ipc/history";
 import { registerPlaylistIpc } from "./ipc/playlists";
 import { createLibraryService, type LibraryService } from "./library/service";
+import { ScannerError } from "./library/scanner";
 import { createScanWorker } from "./library/nodeWorkerHost";
 import { createFolderWatcher, type FolderWatcher } from "./library/watcher";
 import { registerMediaProtocol, registerMediaScheme } from "./protocol/mediaProtocol";
@@ -35,6 +36,34 @@ import { createTray, type TrayController } from "./windows/tray";
  */
 
 const isDev = !app.isPackaged;
+
+/** Delay before the launch-time reconcile scan, so the window paints and IPC is subscribed. */
+const STARTUP_RECONCILE_DELAY_MS = 1_200;
+let startupReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Reconcile the index with the disk shortly after launch. This is what notices files that
+ * changed or disappeared while the app was closed. It is a reconcile scan (incremental diff +
+ * prune), not a full re-extract, and only runs for roots that are currently available so an
+ * unplugged drive cannot mark its whole library missing.
+ */
+function scheduleStartupReconcile(service: LibraryService): void {
+  if (process.env.ZYLP_NO_STARTUP_SCAN === "1") return;
+  startupReconcileTimer = setTimeout(() => {
+    startupReconcileTimer = null;
+    if (service.scanner.getStatus().state !== "idle") return;
+    const rootIds = service.listRoots()
+      .filter((root) => root.available)
+      .map((root) => root.id);
+    if (rootIds.length === 0) return;
+    try {
+      service.scanner.start({ reconcile: true, rootIds });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[zylph] startup reconcile scan skipped: ${message}`);
+    }
+  }, STARTUP_RECONCILE_DELAY_MS);
+}
 
 // Container and CI environments have no setuid helper for Chromium's sandbox.
 // Opt in explicitly rather than disabling it for real users.
@@ -263,6 +292,17 @@ app.whenReady().then(() => {
 
   // One watcher across all roots. A change during a running scan asks for one follow-up scan
   // after it finishes instead of stacking scan requests.
+  // Only available roots are scanned: a watched change in one folder must never prune an
+  // unplugged drive's whole library (same policy as startup reconciliation and manual Rescan).
+  const availableRootIds = (): number[] =>
+    service
+      .listRoots()
+      .filter((root) => root.available !== false)
+      .map((root) => root.id);
+  const scanAvailableRoots = async (): Promise<void> => {
+    const rootIds = availableRootIds();
+    if (rootIds.length > 0) await service.scanner.start({ full: true, rootIds });
+  };
   const requestWatchScan = async (): Promise<void> => {
     if (service.scanner.getStatus().state !== "idle") {
       watchScanQueued = true;
@@ -270,7 +310,7 @@ app.whenReady().then(() => {
     }
     // Full, not incremental: a watched change can also be a *removal*, and only a full scan
     // runs the prune stage that marks vanished files missing (playlists keep their rows).
-    await service.scanner.start({ full: true });
+    await scanAvailableRoots();
   };
   folderWatcher = createFolderWatcher({
     roots: async () => service.listRoots().map((root) => ({ id: root.id, path: root.path })),
@@ -279,10 +319,29 @@ app.whenReady().then(() => {
     log: (line) => console.info(`[zylph] ${line}`),
   });
   void folderWatcher.start();
-  stopWatchProgress = service.scanner.onProgress((progress) => {
-    if ((progress.stage === "done" || progress.stage === "cancelled") && watchScanQueued) {
+  stopWatchProgress = service.scanner.onProgress(() => {
+    if (!watchScanQueued) return;
+    // The worker's own terminal progress event still reports the run as in flight; only the
+    // scanner's own terminal event happens after it has gone idle. Starting a scan on the
+    // earlier one throws SCAN_IN_PROGRESS and the queued change would be dropped silently.
+    if (service.scanner.getStatus().state !== "idle") return;
+    const rootIds = availableRootIds();
+    if (rootIds.length === 0) {
       watchScanQueued = false;
-      void service.scanner.start({ full: true });
+      return;
+    }
+    watchScanQueued = false;
+    try {
+      service.scanner.start({ full: true, rootIds });
+    } catch (error) {
+      // Lost a race to another start: keep the request so the next terminal event retries it.
+      if (error instanceof ScannerError && error.code === "SCAN_IN_PROGRESS") {
+        watchScanQueued = true;
+        return;
+      }
+      console.warn(
+        `[zylph] follow-up scan skipped: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   });
 
@@ -316,6 +375,7 @@ app.whenReady().then(() => {
   );
 
   mainWindow = createMainWindow();
+  scheduleStartupReconcile(service);
 
   // Desktop shell: the tray relays commands to the one playback engine.
   trayController = createTray({
@@ -342,6 +402,10 @@ app.whenReady().then(() => {
 });
 
 app.on("will-quit", () => {
+  if (startupReconcileTimer !== null) {
+    clearTimeout(startupReconcileTimer);
+    startupReconcileTimer = null;
+  }
   flushWindowState();
   stopShellIpc?.();
   stopShellIpc = null;

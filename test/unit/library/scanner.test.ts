@@ -1,4 +1,4 @@
-import { chmod, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkFtsIntegrity } from "../../../src/main/db/migrate";
@@ -281,6 +281,27 @@ describe("Scanner — incremental rescans", () => {
     checkFtsIntegrity(db);
   }, 60_000);
 
+  it("reconciles deletions during an incremental prune scan", async () => {
+    const { scanner, workspace, library } = await setup();
+    await scanner.run({ full: true });
+    const removedTracks = library.tracks.filter((track) => track.artist === "Hania Rani");
+    expect(removedTracks.length).toBe(3);
+    for (const track of removedTracks) await unlink(track.filePath);
+
+    // The launch-time reconcile scan is incremental (unchanged files are not re-extracted)
+    // but still runs prune. This is the cheap path that notices files deleted while closed.
+    const summary = await scanner.run({ reconcile: true });
+    expect(summary.full).toBe(false);
+    expect(summary.tracksAdded).toBe(0);
+    expect(summary.tracksRemoved).toBe(3);
+    expect(summary.unchanged).toBe(11);
+    const stats = getLibraryStats(scanner.getDatabase(), { dbPath: workspace.dbPath });
+    expect(stats.missingCount).toBe(3);
+    expect(stats.trackCount).toBe(11);
+    expect(queryTracks(scanner.getDatabase(), { offset: 0, limit: 100 }).total).toBe(11);
+    checkFtsIntegrity(scanner.getDatabase());
+  }, 60_000);
+
   it("clears play-time missing flags on the next successful scan", async () => {
     const { scanner, workspace } = await setup();
     await scanner.run({ full: true });
@@ -359,6 +380,53 @@ describe("Scanner — state and guards", () => {
     }
   }, 120_000);
 
+  it("a follow-up scan queued from the terminal progress event still runs", async () => {
+    const { scanner } = await setup({ count: 40, durationSeconds: 0.02, includeJunk: false });
+
+    // src/main/index.ts queues a follow-up when a watched file changes during a scan, and
+    // starts it from the terminal progress event — i.e. synchronously inside finish(). The
+    // worker's own terminal event still reports the run as in flight (state "running"), so
+    // only the scanner's terminal event is a legal start point; the new run must then survive
+    // the previous run's teardown.
+    const terminalStates: string[] = [];
+    let followUp: Promise<unknown> | null = null;
+    const unsubscribe = scanner.onProgress((progress) => {
+      if (progress.stage !== "done" && progress.stage !== "cancelled") return;
+      terminalStates.push(progress.state);
+      if (followUp !== null || scanner.getStatus().state !== "idle") return;
+      followUp = scanner.run({ full: true });
+    });
+    try {
+      const first = await scanner.run({ full: true });
+      expect(first.state).toBe("done");
+      // Both terminal events reach the listener; the first one is not a start point.
+      expect(terminalStates).toEqual(["running", "idle"]);
+
+      // The follow-up gets its own generation and its own summary; it must not be cancelled
+      // or resolved with the previous scan's result.
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const status = scanner.getStatus();
+        if (status.state === "idle" && (status.lastSummary?.scanId ?? 0) > first.scanId) break;
+        if (Date.now() > deadline) {
+          throw new Error(
+            `follow-up scan never completed: state=${status.state} scanId=${status.lastSummary?.scanId ?? 0} (first=${first.scanId}) error=${status.lastError ?? "none"}`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      const status = scanner.getStatus();
+      expect(status.lastError).toBeNull();
+      expect(status.lastSummary?.scanId).toBe(first.scanId + 1);
+      expect(status.lastSummary?.state).toBe("done");
+      expect(status.lastSummary?.filesProcessed).toBe(first.filesProcessed);
+      await followUp;
+    } finally {
+      unsubscribe();
+    }
+  }, 30_000);
+
   it("sweeps unreferenced, stale art files and keeps referenced ones", async () => {
     const { scanner, workspace } = await setup();
     await scanner.run({ full: true });
@@ -373,6 +441,31 @@ describe("Scanner — state and guards", () => {
     expect(removed).toBe(1);
     for (const art of referenced) await expect(stat(join(workspace.artCacheDir, art.rel_path))).resolves.toBeTruthy();
     await expect(stat(orphan)).rejects.toThrow();
+  }, 60_000);
+
+  it("unlinks cached art whose rows a prune removed", async () => {
+    const { scanner, workspace } = await setup();
+    await scanner.run({ full: true });
+    const db = scanner.getDatabase();
+
+    // An art row nothing references any more is what a changed cover leaves behind: the
+    // prune stage drops the row, and the cache file must go with it (the main process owns
+    // the cache directory, so the scan worker must not delete the row on its own).
+    const relPath = join("aa", "changed-cover.jpg");
+    await mkdir(join(workspace.artCacheDir, "aa"), { recursive: true });
+    const artFile = join(workspace.artCacheDir, relPath);
+    await writeFile(artFile, "x");
+    db.prepare(
+      `INSERT INTO art(hash, mime, width, height, byte_size, rel_path, created_at)
+       VALUES (:hash, 'image/jpeg', 1, 1, 1, :relPath, :now)`,
+    ).run({ hash: "changed-cover", relPath, now: Date.now() });
+
+    const summary = await scanner.run({ full: true });
+    expect(summary.state).toBe("done");
+    await expect(stat(artFile)).rejects.toThrow();
+    expect(db.prepare("SELECT count(*) AS total FROM art WHERE rel_path = :relPath").get({ relPath })).toEqual({
+      total: 0,
+    });
   }, 60_000);
 
   it("restores permissions for the unreadable fixture on cleanup (fixture helper contract)", async () => {

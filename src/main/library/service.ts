@@ -15,17 +15,23 @@ import type { AlbumDetail, AlbumPage, AlbumQuery } from "../../shared/types/albu
 import type { ArtistDetail, ArtistPage, ArtistQuery } from "../../shared/types/artist";
 import type { ScanRoot } from "../../shared/types/scan";
 import type { SearchQuery, SearchResults } from "../../shared/types/search";
-import type { Track, TrackPage, TrackQuery } from "../../shared/types/track";
+import type {
+  Track,
+  TrackPage,
+  TrackQuery,
+  TrackRemoveResult,
+} from "../../shared/types/track";
 import { databasePath, openDatabase, resolveUserDataDir, type DatabaseHandle } from "../db/open";
 import { migrate } from "../db/migrate";
 import { getAlbum, listAlbums } from "../db/queries/albums";
 import { getArtist, listArtists } from "../db/queries/artists";
 import { addRoot, listRoots, removeRoot } from "../db/queries/roots";
+import { cleanupOrphans } from "../db/queries/scan";
 import { searchLibrary } from "../db/queries/search";
 import { getLibraryStats } from "../db/queries/stats";
-import { getTrack, markTrackMissing, queryTracks } from "../db/queries/tracks";
+import { getTrack, markTrackMissing, queryTracks, removeTracks as deleteTrackRows } from "../db/queries/tracks";
 import { join } from "node:path";
-import type { ArtProcessor } from "./artSink";
+import { ArtCache, type ArtProcessor } from "./artSink";
 import { Scanner, type ScanWorkerFactory } from "./scanner";
 
 export interface LibraryServiceOptions {
@@ -47,6 +53,7 @@ export class LibraryService {
   readonly artCacheDir: string;
   readonly db: DatabaseHandle;
   readonly scanner: Scanner;
+  private readonly artCache: ArtCache;
 
   constructor(options: LibraryServiceOptions = {}) {
     const userDataDir = resolveUserDataDir(options.userDataDir ?? process.cwd());
@@ -54,6 +61,7 @@ export class LibraryService {
     this.artCacheDir = options.artCacheDir ?? join(userDataDir, "cache", "art");
     this.db = openDatabase({ path: this.dbPath });
     migrate(this.db);
+    this.artCache = new ArtCache({ dir: this.artCacheDir, now: options.now });
     this.scanner = new Scanner({
       dbPath: this.dbPath,
       artCacheDir: this.artCacheDir,
@@ -101,6 +109,33 @@ export class LibraryService {
     return markTrackMissing(this.db, id);
   }
 
+  /**
+   * Explicit user action: removes track rows from the index. Files on disk are never touched;
+   * playlist items and play history that reference the rows cascade away with them. The now
+   * orphaned albums/artists/art rows are cleaned up, and cached cover files are unlinked.
+   */
+  async removeTracks(ids: readonly number[]): Promise<TrackRemoveResult> {
+    const outcome = this.db.transaction(() => {
+      const removed = deleteTrackRows(this.db, ids);
+      if (removed === 0) {
+        return { removed: 0, albumsRemoved: 0, artistsRemoved: 0, artRelPaths: [] as string[] };
+      }
+      const cleanup = cleanupOrphans(this.db);
+      return {
+        removed,
+        albumsRemoved: cleanup.albumsRemoved,
+        artistsRemoved: cleanup.artistsRemoved,
+        artRelPaths: cleanup.artRelPaths,
+      };
+    });
+    if (outcome.artRelPaths.length > 0) await this.artCache.remove(outcome.artRelPaths);
+    return {
+      removed: outcome.removed,
+      albumsRemoved: outcome.albumsRemoved,
+      artistsRemoved: outcome.artistsRemoved,
+    };
+  }
+
   listRoots(): ScanRoot[] {
     return listRoots(this.db).map((root) => {
       const available = existsSync(root.path);
@@ -120,8 +155,17 @@ export class LibraryService {
     return addRoot(this.db, path, Date.now());
   }
 
-  removeRoot(id: number): boolean {
-    return removeRoot(this.db, id);
+  /**
+   * Removes a scan root and everything indexed under it (tracks cascade; playlist items,
+   * history and favorites cascade from those rows). Albums/artists/art that only that root
+   * referenced are cleaned up here, and their cached cover files unlinked.
+   */
+  async removeRoot(id: number): Promise<boolean> {
+    const removed = removeRoot(this.db, id);
+    if (!removed) return false;
+    const cleanup = this.db.transaction(() => cleanupOrphans(this.db));
+    if (cleanup.artRelPaths.length > 0) await this.artCache.remove(cleanup.artRelPaths);
+    return true;
   }
 
   /** Absolute path for `shell.showItemInFolder` / the `zylph-media://track/<id>` handler. */
