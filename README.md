@@ -6,20 +6,20 @@ network access at runtime. Audio files are only ever read — never modified, mo
 
 Fast, keyboard-first, and deliberately designed: one quiet window instead of a dashboard.
 
-**Status:** 0.1.0, early release. Linux and Windows x64. macOS is not supported yet.
+**Status:** 0.1.1, early release. Linux and Windows x64. macOS is not supported yet.
 
 ![Zylph playing from a 10,000-track library](assets/screenshots/bench-10k.png)
 
 ## Download
 
-The four builds below are attached to the [0.1.0 release](https://github.com/farsamfer1/zylph/releases/latest):
+The four builds below are attached to the [0.1.1 release](https://github.com/farsamfer1/zylph/releases/tag/v0.1.1):
 
 | Platform | File | Notes |
 |---|---|---|
-| Linux | `Zylph-0.1.0-x86_64.AppImage` | Portable; `chmod +x` and run |
-| Linux | `Zylph-0.1.0-amd64.deb` | Debian/Ubuntu; install with `sudo dpkg -i` |
-| Windows | `Zylph-0.1.0-setup-x64.exe` | NSIS installer, per-user install |
-| Windows | `Zylph-0.1.0-portable-x64.exe` | Single executable, no install |
+| Linux | `Zylph-0.1.1-x86_64.AppImage` | Portable; `chmod +x` and run |
+| Linux | `Zylph-0.1.1-amd64.deb` | Debian/Ubuntu; install with `sudo dpkg -i` |
+| Windows | `Zylph-0.1.1-setup-x64.exe` | NSIS installer, per-user install |
+| Windows | `Zylph-0.1.1-portable-x64.exe` | Single executable, no install |
 
 The builds are unsigned, so Windows SmartScreen may warn on first launch and Linux desktops may
 ask you to confirm before running the AppImage. Zylph needs a working graphic session and, on

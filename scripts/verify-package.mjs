@@ -30,6 +30,7 @@ const MIN_SCREENSHOT_BYTES = 20_000;
 const MIN_WIDTH = 800;
 const MIN_HEIGHT = 400;
 
+const PACKAGE_VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep");
 const all = argv.includes("--all");
@@ -182,7 +183,7 @@ async function verifyDeb(artifact, tmp) {
   }
   const expected = {
     package: "zylph",
-    version: "0.1.0",
+    version: PACKAGE_VERSION,
     architecture: "amd64",
   };
   for (const [field, value] of Object.entries(expected)) {
