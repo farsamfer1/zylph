@@ -17,6 +17,7 @@
  * Lossless for unicode and RTL: paths and metadata are never normalised, folded or
  * re-encoded; the file is written as UTF-8 without a BOM.
  */
+import { fileURLToPath } from "node:url";
 import { isAbsolute, normalize, resolve } from "node:path";
 
 export type M3uEol = "\n" | "\r\n";
@@ -85,6 +86,15 @@ function parseExtinf(payload: string): Pick<M3uEntry, "durationSec" | "artist" |
 /** Resolves one path line. Relative paths are resolved against the playlist's directory. */
 function resolveEntryPath(rawPath: string, baseDir: string): string {
   const text = rawPath.trim();
+  // file:// URLs are how several tools write local entries; decode them to the plain
+  // path the index stores (other schemes stay verbatim — they are streams, not files).
+  if (/^file:/i.test(text)) {
+    try {
+      return normalize(fileURLToPath(text));
+    } catch {
+      return text;
+    }
+  }
   if (URL_SCHEME.test(text)) return text;
   if (isAbsolute(text)) return normalize(text);
   return normalize(resolve(baseDir, text));

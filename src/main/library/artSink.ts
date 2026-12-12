@@ -187,6 +187,12 @@ export class ArtCache {
 
   /** Deletes cached art files whose rows were removed; best effort. */
   async remove(relPaths: readonly string[]): Promise<number> {
+    // Evict first: a later store() of the same bytes must not resurrect a row pointing
+    // at a file this call just unlinked.
+    const removing = new Set(relPaths);
+    for (const [hash, known] of this.known) {
+      if (removing.has(known.relPath)) this.known.delete(hash);
+    }
     let removed = 0;
     for (const relPath of relPaths) {
       const target = this.absolutePath(relPath);

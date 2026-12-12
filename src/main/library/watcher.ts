@@ -154,7 +154,8 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
     if (run !== generation) return;
     closeAll();
     clearTimer();
-    changed.clear();
+    // Keep `changed`: a restart (root add/remove) inside the debounce window must not
+    // drop a pending change. It is re-armed below once watching is rebuilt.
     stopped = false;
     const roots = await options.roots().catch((error: unknown) => {
       log(`watcher: cannot read scan roots: ${describe(error)}`);
@@ -163,6 +164,10 @@ export function createFolderWatcher(options: FolderWatcherOptions): FolderWatche
     if (run !== generation) return; // stop() won the race during the roots read
     // watchRoot() swallows its own failures, so one bad root never fails start()/restart().
     await Promise.all(roots.map((root) => watchRoot(root))).catch(() => undefined);
+    if (!stopped && changed.size > 0) {
+      clearTimer();
+      timer = setTimeout(flush, debounceMs);
+    }
   };
   const start = (): Promise<void> => {
     // Serialize rebuilds so a restart during a slow root read cannot leak old watchers.

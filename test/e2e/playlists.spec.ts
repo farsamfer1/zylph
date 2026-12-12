@@ -66,6 +66,39 @@ test("deleting the open playlist returns to the library and leaves the UI usable
   }
 });
 
+test("a deleted playlist shows an unavailable state instead of a skeleton", async () => {
+  const run = await launchZylph();
+  const { page } = run;
+  try {
+    await page.waitForSelector(".win", { timeout: 20_000 });
+    await createPlaylist(run, "Gone soon");
+    await page.locator(".rail .nav-item", { hasText: "All tracks" }).click();
+
+    // Delete it behind the store's back, as a stale restored session or another window would:
+    // the rail still names it, but playlists.get now returns null instead of an error.
+    await page.evaluate(async () => {
+      const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+      const list = await bridge.playlists.list({ offset: 0, limit: 50 });
+      if (!list.ok) throw new Error(list.error);
+      const playlist = list.value.items.find((entry) => entry.name === "Gone soon");
+      if (!playlist) throw new Error("playlist was not created");
+      const deleted = await bridge.playlists.delete({ playlistId: playlist.id });
+      if (!deleted.ok) throw new Error(deleted.error);
+    });
+
+    await page.locator(".rail .nav-item", { hasText: "Gone soon" }).click();
+    await expect(page.locator(".es-title")).toHaveText("This playlist is unavailable", {
+      timeout: 10_000,
+    });
+    await expect(page.locator(".es-sub")).toContainText("This playlist no longer exists.");
+    await expect(page.getByRole("button", { name: "Back to library" })).toBeVisible();
+
+    expectHealthy(run);
+  } finally {
+    await run.close();
+  }
+});
+
 test("new playlists appear in the rail in alphabetical order", async () => {
   const run = await launchZylph();
   try {
@@ -114,6 +147,97 @@ test("duplicate playlist names surface an error on rename and on create", async 
     await expect(railInput).toBeVisible();
     await railInput.press("Escape");
 
+    expectHealthy(run);
+  } finally {
+    await run.close();
+  }
+});
+
+test("renaming a playlist re-sorts the rail", async () => {
+  const run = await launchZylph();
+  try {
+    await run.page.waitForSelector(".win", { timeout: 20_000 });
+    await createPlaylist(run, "Zed list");
+    await createPlaylist(run, "Alpha list");
+
+    await run.page.getByRole("button", { name: "Playlist actions" }).click();
+    await run.page.getByRole("menuitem", { name: "Rename playlist…" }).click();
+    const rename = run.page.getByRole("textbox", { name: "Playlist name" });
+    await rename.fill("Zulu list");
+    await rename.press("Enter");
+    await expect(run.page.locator(".page-title", { hasText: "Zulu list" })).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // The rail mirrors the database's alphabetical order: after the rename the former
+    // "Alpha list" must sit after "Zed list", not keep its old first slot.
+    await expect
+      .poll(async () => {
+        const names = await run.page
+          .locator(".rail .nav-item .rail-item-label")
+          .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ""));
+        return names.join("|");
+      })
+      .toBe("Zed list|Zulu list");
+
+    expectHealthy(run);
+  } finally {
+    await run.close();
+  }
+});
+
+test("the playlist menu resets the delete confirmation and its trigger toggles it", async () => {
+  const run = await launchZylph();
+  try {
+    await run.page.waitForSelector(".win", { timeout: 20_000 });
+    await createPlaylist(run, "Menu test");
+    const trigger = run.page.getByRole("button", { name: "Playlist actions" });
+    const menu = run.page.locator(".track-menu");
+
+    await trigger.click();
+    await run.page.getByRole("menuitem", { name: "Delete playlist" }).click();
+    await expect(menu).toContainText("Delete this playlist?");
+    await run.page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    // Reopening must show the normal actions, not a delete confirmation left over from the
+    // previous menu session.
+    await trigger.click();
+    await expect(menu.getByRole("menuitem", { name: "Rename playlist…" })).toBeVisible();
+    await expect(menu).not.toContainText("Delete this playlist?");
+
+    // The trigger is a toggle: clicking it while open closes the menu.
+    await trigger.click();
+    await expect(menu).toHaveCount(0);
+
+    expectHealthy(run);
+  } finally {
+    await run.close();
+  }
+});
+
+test("the playlist menu returns focus to its item when the delete confirmation is kept", async () => {
+  const run = await launchZylph();
+  try {
+    await run.page.waitForSelector(".win", { timeout: 20_000 });
+    await createPlaylist(run, "Focus test");
+    const trigger = run.page.getByRole("button", { name: "Playlist actions" });
+    const menu = run.page.locator(".track-menu");
+
+    await trigger.click();
+    await run.page.getByRole("menuitem", { name: "Delete playlist" }).click();
+    await run.page.getByRole("button", { name: "Keep", exact: true }).click();
+
+    // "Keep" unmounts when the confirmation closes; focus must land back on the menu item
+    // that opened it, not on <body> (which would strand the menu's arrow-key navigation).
+    await expect
+      .poll(() =>
+        run.page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""),
+      )
+      .toBe("Delete playlist");
+    await expect(menu.getByRole("menuitem", { name: "Delete playlist" })).toBeFocused();
+
+    await run.page.keyboard.press("Escape");
     expectHealthy(run);
   } finally {
     await run.close();

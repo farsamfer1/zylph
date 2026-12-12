@@ -60,6 +60,17 @@ test("queue panel: remove the playing track and clear the queue", async () => {
     await overlay.locator(".np-queue-now").getByRole("button").click();
     const confirm = overlay.locator(".np-queue-confirm");
     await expect(confirm).toContainText("audio stops");
+    // Keeping the track closes the confirmation; focus must return to the queue panel,
+    // not fall to <body> when the focused Keep button unmounts.
+    await confirm.getByRole("button", { name: "Keep", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? ""))
+      .toBe("Up next queue");
+    await expect(page.locator(".player .np-title")).toHaveText("Alpha");
+
+    await overlay.locator(".np-queue-now").getByRole("button").click();
+    await expect(confirm).toContainText("audio stops");
     await confirm.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(overlay.locator(".np-queue-now")).toHaveCount(0);
     await expect(page.locator(".player .np-title")).toHaveText("Nothing playing");

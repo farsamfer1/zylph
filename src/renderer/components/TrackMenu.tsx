@@ -27,11 +27,14 @@ export function TrackMenu({
   anchor,
   onClose,
   onToggleFavorite,
+  onLibraryChanged,
 }: {
   tracks: Track[];
   anchor: TrackMenuAnchor;
   onClose: () => void;
   onToggleFavorite?: () => void;
+  /** The host list owns its rows and must refetch after an index mutation. */
+  onLibraryChanged?: () => void;
 }) {
   const single = tracks.length === 1 ? (tracks[0] ?? null) : null;
   const hasCurrentQueueItem = useQueueStore((state) => state.cursor >= 0);
@@ -43,6 +46,7 @@ export function TrackMenu({
   const playlistErrorScope = usePlaylists((state) => state.errorScope);
   const clearPlaylistError = usePlaylists((state) => state.clearError);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const removeItemRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const onMenuKeyDown = useMenuKeys(panelRef);
@@ -197,6 +201,7 @@ export function TrackMenu({
       // The cascade removed the row from every playlist too: the rail and this menu's playlist
       // list read their counts from that store, so they must not keep showing the old numbers.
       void usePlaylists.getState().refresh();
+      onLibraryChanged?.();
       onClose();
     } catch (caught) {
       setRemoveError(caught instanceof Error ? caught.message : String(caught));
@@ -329,6 +334,11 @@ export function TrackMenu({
                   onClick={() => {
                     setConfirmingRemove(false);
                     setRemoveError(null);
+                    // Keep unmounts with the confirmation; return focus to the item that
+                    // opened it instead of dropping to <body> inside the open menu.
+                    window.requestAnimationFrame(() =>
+                      removeItemRef.current?.focus({ preventScroll: true }),
+                    );
                   }}
                 >
                   Keep
@@ -340,6 +350,7 @@ export function TrackMenu({
             </div>
           ) : (
             <button
+              ref={removeItemRef}
               role="menuitem"
               className="track-menu-item is-danger"
               onClick={() => setConfirmingRemove(true)}

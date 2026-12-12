@@ -153,7 +153,17 @@ export const usePlayerStore = create<PlayerStoreState>()((set) => ({
     await engine?.loadQueue(items, startIndex, source);
   },
   playTracks: async (tracks, startIndex = 0, source = "queue") => {
-    await engine?.loadQueue(tracks.map(queueItemFromTrack), startIndex, source);
+    // Missing rows have no file to play: queueing them only earns a load failure (and five
+    // in a row stops the transport). Several callers pass a whole list with the clicked row
+    // as the start, so filter centrally and remap the start to the same track when playable.
+    const playable = tracks.filter((track) => !track.missing);
+    if (playable.length === 0) return;
+    let start = playable.findIndex((track) => track.id === tracks[startIndex]?.id);
+    if (start < 0) {
+      const after = tracks.findIndex((track, index) => index >= startIndex && !track.missing);
+      start = after >= 0 ? tracks.slice(0, after).filter((track) => !track.missing).length : 0;
+    }
+    await engine?.loadQueue(playable.map(queueItemFromTrack), start, source);
   },
   play: async () => {
     await engine?.play();

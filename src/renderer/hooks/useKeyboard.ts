@@ -49,7 +49,7 @@ export function useKeyboard(enabled = true): void {
       // a letter typed over it must never reach the transport behind the menu.
       if (ui.menuDepth > 0) return;
 
-      if (mod && event.key === "ArrowLeft") {
+      if (mod && event.key === "ArrowLeft" && !typing) {
         event.preventDefault();
         if (!ui.back()) player.seekBy(-30_000);
         return;

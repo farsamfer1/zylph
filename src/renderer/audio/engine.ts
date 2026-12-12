@@ -391,6 +391,11 @@ export class PlaybackEngine {
       this.queue.cursor = -1;
       this.queue.history = [];
       this.stopPlayback("idle");
+      // stopPlayback leaves currentItem set (other paths rely on it); an emptied queue must
+      // not keep a phantom current track that a later Play() would resurrect.
+      this.currentItem = null;
+      this.skippedOrderPositions.clear();
+      this.publish(true);
       this.publishQueue();
       return true;
     }
@@ -492,7 +497,7 @@ export class PlaybackEngine {
     if (this.currentItem === null) {
       if (this.queue.order.length === 0) return;
       const first = this.queue.cursor >= 0 ? this.queue.cursor : 0;
-      await this.startTrackAt(this.queue.order[first] as number);
+      await this.startTrackAt(first);
       return;
     }
     const token = ++this.token;
@@ -981,6 +986,7 @@ export class PlaybackEngine {
   ): Promise<void> {
     this.finalizePlaySession(false);
     this.watchdogPosition = -1;
+    const allowAutoSkip = options.autoplay !== false;
     const token = ++this.token;
     const item = this.itemAtOrder(orderPosition);
     if (item === null) {
@@ -1003,7 +1009,7 @@ export class PlaybackEngine {
       await this.backend.load(this.activeSlot, track);
     } catch (error) {
       if (token !== this.token) return;
-      this.handleActiveLoadFailure(item, error);
+      this.handleActiveLoadFailure(item, error, allowAutoSkip);
       return;
     }
     if (token !== this.token) return;
@@ -1032,7 +1038,7 @@ export class PlaybackEngine {
       await this.backend.play(this.activeSlot);
     } catch (error) {
       if (token !== this.token) return;
-      this.handleActiveLoadFailure(item, error);
+      this.handleActiveLoadFailure(item, error, allowAutoSkip);
       return;
     }
     if (token !== this.token) return;
@@ -1047,7 +1053,7 @@ export class PlaybackEngine {
     this.publishQueue();
   }
 
-  private handleActiveLoadFailure(item: QueueItem, error: unknown): void {
+  private handleActiveLoadFailure(item: QueueItem, error: unknown, allowAutoSkip = true): void {
     const code = parseBackendErrorCode(error);
     if (code === "DEVICE_LOST" || code === "CONTEXT_SUSPENDED") {
       void this.recover();
@@ -1075,6 +1081,12 @@ export class PlaybackEngine {
         recoverable: false,
       };
       this.publish(true);
+      return;
+    }
+    // A restored queue (autoplay:false) must stay put on failure: the user decides when to
+    // play, so a vanished file must never start the next track unprompted on launch.
+    if (!allowAutoSkip) {
+      this.autoSkipAt = null;
       return;
     }
     const next = this.nextPlayablePosition(this.queue.cursor);
@@ -1139,6 +1151,7 @@ export class PlaybackEngine {
     const slot = otherSlot(this.activeSlot);
     if (this.deckReady[slot] && this.loadedTrack[slot]?.trackId === item.trackId) {
       this.preloaded = true;
+      this.consecutiveFailures = 0;
       return;
     }
     this.deckReady[slot] = false;
@@ -1178,6 +1191,9 @@ export class PlaybackEngine {
     this.loadedTrack[slot] = item;
     this.preloaded = true;
     this.preloadRetryAt = 0;
+    // A successful load breaks the run: scattered missing files must not accumulate
+    // towards the consecutive-failure stop.
+    this.consecutiveFailures = 0;
   }
 
   private async attemptFade(now: number): Promise<void> {
@@ -1218,6 +1234,7 @@ export class PlaybackEngine {
 
     const fadeMs = this.handoff.fadeMs;
     const from = this.activeSlot;
+    this.consecutiveFailures = 0;
     this.finalizeSessionAtHandoff();
     this.queue.cursor = target;
     this.currentItem = targetItem;
@@ -1275,8 +1292,9 @@ export class PlaybackEngine {
       case "reshuffle": {
         const current = this.currentItem;
         const currentOrderIndex = plan.excludeOrderIndex;
-        const newOrder = reshuffleOrder(this.queue.order, currentOrderIndex, this.seed());
-        if (newOrder.length === 0 || current === null) {
+        const reshuffled = reshuffleOrder(this.queue.order, currentOrderIndex, this.seed());
+        const excludedItemIndex = this.queue.order[currentOrderIndex];
+        if (reshuffled.length === 0 || current === null || excludedItemIndex === undefined) {
           // Nothing else exists to shuffle in: replay the only track. Same rule as `replay`:
           // the ended element must be told to play again.
           this.backend.seek(this.activeSlot, 0);
@@ -1291,7 +1309,10 @@ export class PlaybackEngine {
           this.publish(true);
           return "started";
         }
-        this.queue.order = newOrder;
+        // The just-finished track is excluded from the front of the new pass, not from the
+        // queue: append it last so the order keeps every item (assigning the truncated
+        // permutation dropped one track per wrap).
+        this.queue.order = [...reshuffled, excludedItemIndex];
         this.queue.cursor = 0;
         this.queue.history = [];
         this.skippedOrderPositions.clear();

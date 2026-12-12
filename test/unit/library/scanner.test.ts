@@ -7,7 +7,8 @@ import { listAlbums } from "../../../src/main/db/queries/albums";
 import { listArtists } from "../../../src/main/db/queries/artists";
 import { getLibraryStats } from "../../../src/main/db/queries/stats";
 import { queryTracks } from "../../../src/main/db/queries/tracks";
-import { Scanner, ScannerError } from "../../../src/main/library/scanner";
+import { Scanner, ScannerError, type ScanWorkerFactory } from "../../../src/main/library/scanner";
+import { seedRoot, seedTrack } from "../../fixtures/dbSeed";
 import type { ScanProgress } from "../../../src/shared/types/scan";
 import { createTempWorkspace, seedScanRoot, type TempWorkspace } from "../../fixtures/harness";
 import {
@@ -426,6 +427,88 @@ describe("Scanner — state and guards", () => {
       unsubscribe();
     }
   }, 30_000);
+
+  it("does not prune tracks of an unavailable root on an unspecified full scan", async () => {
+    const workspace = await createTempWorkspace();
+    const scanner = new Scanner({ dbPath: workspace.dbPath, artCacheDir: workspace.artCacheDir });
+    try {
+      const db = scanner.getDatabase();
+      seedRoot(db, { path: workspace.root });
+      const gonePath = join(workspace.root, "missing-drive");
+      const goneRoot = seedRoot(db, { path: gonePath });
+      seedTrack(db, {
+        rootId: goneRoot,
+        path: join(gonePath, "a.flac"),
+        title: "OnUnplugged",
+        artist: "X",
+        album: "Y",
+      });
+      db.prepare("UPDATE tracks SET last_seen_scan = 0").run();
+
+      // The drop-to-add path starts an unspecified full scan; walking the missing drive
+      // as an empty folder would mark its whole library missing.
+      await scanner.run({ full: true });
+      const row = db.prepare<{ missing: number }>("SELECT missing FROM tracks WHERE title = 'OnUnplugged'").get();
+      expect(row?.missing).toBe(0);
+    } finally {
+      scanner.close();
+      await workspace.cleanup();
+    }
+  }, 30_000);
+
+  it("worker creation failure hands the slot back instead of wedging in running", async () => {
+    const workspace = await createTempWorkspace();
+    const scanner = new Scanner({
+      dbPath: workspace.dbPath,
+      artCacheDir: workspace.artCacheDir,
+      workerFactory: () => {
+        throw new Error("boom factory");
+      },
+    });
+    try {
+      seedScanRoot(workspace.dbPath, workspace.root);
+      expect(() => scanner.start({ full: true })).toThrow("boom factory");
+      expect(scanner.getStatus().state).toBe("idle");
+    } finally {
+      scanner.close();
+      await workspace.cleanup();
+    }
+  });
+
+  it("a failed scan emits a terminal failed progress event while idle", async () => {
+    const workspace = await createTempWorkspace();
+    const stages: string[] = [];
+    const workerFactory: ScanWorkerFactory = () => {
+      let onMessage: ((...args: unknown[]) => void) | null = null;
+      return {
+        on: (event, listener) => {
+          if (event === "message") onMessage = listener as (...args: unknown[]) => void;
+          return undefined;
+        },
+        postMessage: (message) => {
+          if ((message as { type?: string }).type === "start") {
+            onMessage?.({ type: "failed", message: "worker boom" });
+          }
+        },
+        terminate: () => undefined,
+      };
+    };
+    const scanner = new Scanner({ dbPath: workspace.dbPath, artCacheDir: workspace.artCacheDir, workerFactory });
+    try {
+      seedScanRoot(workspace.dbPath, workspace.root);
+      scanner.onProgress((progress) => stages.push(`${progress.stage}:${progress.state}`));
+      scanner.start({ full: true });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(scanner.getStatus().state).toBe("idle");
+      expect(scanner.getStatus().lastError).toBe("worker boom");
+      // The queued watch follow-up in main starts from a terminal progress event, so a
+      // failure must produce one too (previously the queue flag stuck and the change was lost).
+      expect(stages).toContain("failed:idle");
+    } finally {
+      scanner.close();
+      await workspace.cleanup();
+    }
+  });
 
   it("sweeps unreferenced, stale art files and keeps referenced ones", async () => {
     const { scanner, workspace } = await setup();

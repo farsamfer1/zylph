@@ -28,6 +28,98 @@ function makeFixture(dir: string, trackCount: number): void {
   }
 }
 
+test("removing a track from the library refreshes the Loved list it was shown in", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zylph-loved-remove-"));
+  const musicDir = join(root, "music");
+  makeFixture(musicDir, 2);
+  const run = await launchZylph();
+  const { page } = run;
+  try {
+    await page.waitForSelector(".win", { timeout: 20_000 });
+    await page.evaluate(async (dir: string) => {
+      const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+      const added = await bridge.roots.add({ path: dir });
+      if (!added.ok) throw new Error(added.error);
+      await bridge.scan.start({ full: true });
+      const deadline = Date.now() + 40_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const status = await bridge.scan.getStatus();
+        if (status.ok && status.value.state === "idle" && status.value.lastSummary) return;
+      }
+      throw new Error("scan did not finish");
+    }, musicDir);
+    await page.waitForSelector(".rows-inner .row", { timeout: 20_000 });
+
+    await page.getByRole("button", { name: "Actions for Loved Track 1" }).click();
+    await page.getByRole("menuitem", { name: "Add to Loved" }).click();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: /^Loved/ }).click();
+    await page.waitForSelector(".rows-inner .row", { timeout: 15_000 });
+    const railCount = page.locator(".rail .nav-item", { hasText: "Loved" }).locator(".count");
+    await expect(railCount).toHaveText("1");
+
+    // The row menu's removal deletes the index row and its favorites entry. The Loved view
+    // owns a fetched array, so it must refetch instead of keeping the dead row on screen.
+    await page.getByRole("button", { name: "Actions for Loved Track 1" }).click();
+    await page.getByRole("menuitem", { name: "Remove from library…" }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+
+    await expect(page.locator(".stage-empty .es-title")).toHaveText("Nothing loved yet", {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".rows-inner .row")).toHaveCount(0);
+    await expect(railCount).toHaveCount(0);
+
+    expectHealthy(run);
+  } finally {
+    await run.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("keeping a track in the row menu confirmation returns focus to the menu item", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zylph-loved-keepfocus-"));
+  const musicDir = join(root, "music");
+  makeFixture(musicDir, 1);
+  const run = await launchZylph();
+  const { page } = run;
+  try {
+    await page.waitForSelector(".win", { timeout: 20_000 });
+    await page.evaluate(async (dir: string) => {
+      const bridge = (window as unknown as { zylph: ZylphApi }).zylph;
+      const added = await bridge.roots.add({ path: dir });
+      if (!added.ok) throw new Error(added.error);
+      await bridge.scan.start({ full: true });
+      const deadline = Date.now() + 40_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const status = await bridge.scan.getStatus();
+        if (status.ok && status.value.state === "idle" && status.value.lastSummary) return;
+      }
+      throw new Error("scan did not finish");
+    }, musicDir);
+    await page.waitForSelector(".rows-inner .row", { timeout: 20_000 });
+
+    await page.getByRole("button", { name: "Actions for Loved Track 1" }).click();
+    await page.getByRole("menuitem", { name: "Remove from library…" }).click();
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
+
+    // The confirmation (and its focused Keep button) unmounts; focus must return to the
+    // "Remove from library…" item instead of falling to <body> inside an open menu.
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""))
+      .toBe("Remove from library…");
+    await expect(page.locator(".rows-inner .row")).toHaveCount(1);
+
+    expectHealthy(run);
+  } finally {
+    await run.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("loving a track updates the rail count, the Loved screen and can be undone", async () => {
   const root = mkdtempSync(join(tmpdir(), "zylph-loved-"));
   const musicDir = join(root, "music");

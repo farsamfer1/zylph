@@ -8,6 +8,8 @@
 import { describe, expect, it } from "vitest";
 import { PlaybackEngine, type PlaybackEngineDeps } from "../../../src/renderer/audio/engine";
 import { backendError } from "../../../src/renderer/audio/errors";
+import { attachPlayerEngine, detachPlayerEngine, usePlayerStore } from "../../../src/renderer/stores/playerStore";
+import type { Track } from "../../../src/shared/types/track";
 import type {
   BackendCapabilities,
   BackendErrorCode,
@@ -530,14 +532,36 @@ describe("queue laws and repeat/shuffle (§5.5)", () => {
 
     await h.engine.jumpTo(2); // play the last order entry
     const playing = h.engine.getSnapshot();
+    const finishedItemIndex = h.engine.getQueue().order[2]; // item index of the finished track
     h.engine.setRepeat("all");
     h.backend.emitEnded("A");
     await flushAsync();
     const after = h.engine.getQueue();
     expect(after.cursor).toBe(0);
-    expect(after.order).toHaveLength(2);
-    expect(after.order).not.toContain(playing.trackId); // item index of the finished track
+    // The finished track is excluded from the front of the new pass, not dropped from the
+    // queue: every track is still in the order, the finished one last (regression: the
+    // truncated permutation lost one track on every repeat-all+shuffle wrap).
+    expect(after.order).toHaveLength(3);
+    expect([...after.order].sort((a, b) => a - b)).toEqual([0, 1, 2]);
+    expect(after.order.at(-1)).toBe(finishedItemIndex);
     expect(h.engine.getSnapshot().trackId).not.toBe(playing.trackId);
+  });
+
+  it("play() on a play-next-built queue starts the first row, not a reversed one", async () => {
+    const h = createHarness();
+    await h.engine.init();
+    // Bulk "Play next" on an empty queue inserts each track at the front in turn, leaving
+    // cursor -1 and a reversed order. play() must start order[0]'s track (regression: it
+    // passed the item index where an order position was expected and started track 1).
+    h.engine.playNext(queueItem({ trackId: 1 }));
+    h.engine.playNext(queueItem({ trackId: 2 }));
+    h.engine.playNext(queueItem({ trackId: 3 }));
+    const queued = h.engine.getQueue();
+    expect(queued.cursor).toBe(-1);
+    const expected = queued.items[queued.order[0] as number]?.trackId;
+    await h.engine.play();
+    await flushAsync();
+    expect(h.engine.getSnapshot()).toMatchObject({ status: "playing", trackId: expected });
   });
 
   it("manual next at the end is accepted=false with repeat off, wraps with repeat all", async () => {
@@ -593,6 +617,19 @@ describe("queue editing (queue panel)", () => {
     expect(h.engine.getSnapshot()).toMatchObject({ status: "playing", trackId: 2 });
   });
 
+  it("removeAt on the sole queue item leaves no phantom current track", async () => {
+    const h = createHarness();
+    await loaded(h, [queueItem({ trackId: 1 })]);
+    expect(h.engine.removeAt(0)).toBe(true);
+    expect(h.engine.getSnapshot()).toMatchObject({ status: "idle", trackId: null });
+    const plays = h.backend.plays.length;
+    await h.engine.play();
+    await flushAsync();
+    // Play must not resurrect the removed track from the still-loaded deck.
+    expect(h.backend.plays.length).toBe(plays);
+    expect(h.engine.getSnapshot().trackId).toBeNull();
+  });
+
   it("removeCurrent on an empty queue is a no-op", async () => {
     const h = createHarness();
     await h.engine.init();
@@ -608,6 +645,50 @@ describe("queue editing (queue panel)", () => {
     expect(h.engine.getQueue()).toMatchObject({ items: [], order: [], cursor: -1, shuffle: true });
     expect(h.engine.getSnapshot()).toMatchObject({ status: "idle", trackId: null });
     expect(h.backend.isPlaying("A")).toBe(false);
+  });
+});
+
+describe("playTracks missing filtering (player store)", () => {
+  const track = (id: number, missing: boolean): Track => ({
+    id,
+    title: `Track ${id}`,
+    artistId: 1,
+    artistName: "Artist",
+    albumId: 1,
+    albumTitle: "Album",
+    albumArtistName: "Artist",
+    trackNo: id,
+    discNo: 1,
+    year: 2024,
+    durationMs: 10_000,
+    codec: "wav",
+    bitrateKbps: null,
+    sampleRate: 44_100,
+    channels: 2,
+    bitDepth: 16,
+    isLossless: true,
+    gainTrackDb: null,
+    gainAlbumDb: null,
+    artId: null,
+    addedAt: 0,
+    playCount: 0,
+    lastPlayedAt: null,
+    missing,
+  });
+
+  it("queues only playable tracks and starts the clicked one", async () => {
+    const h = createHarness();
+    attachPlayerEngine(h.engine);
+    try {
+      await usePlayerStore.getState().playTracks([track(1, false), track(2, true), track(3, false)], 0, "library");
+      await flushAsync();
+      // A whole-list play (row click passes every loaded row) must not queue the missing
+      // row behind the clicked one, where it could only fail at load time.
+      expect(h.engine.getQueue().items.map((item) => item.trackId)).toEqual([1, 3]);
+      expect(h.engine.getSnapshot().trackId).toBe(1);
+    } finally {
+      detachPlayerEngine();
+    }
   });
 });
 
@@ -627,6 +708,39 @@ describe("failure matrix (§5.9)", () => {
     await h.engine.tick();
     await flushAsync();
     expect(h.engine.getSnapshot()).toMatchObject({ status: "playing", trackId: 2 });
+  });
+
+  it("restoring a queue whose current file is gone does not autoplay the next track", async () => {
+    const h = createHarness();
+    h.backend.failLoad(1, "FILE_MISSING");
+    await h.engine.init();
+    await h.engine.restoreQueue([queueItem({ trackId: 1 }), queueItem({ trackId: 2 })], 0, 0);
+    h.clock.advance(1_000);
+    await h.engine.tick();
+    await flushAsync();
+    // Restore is user-gated ("status stays paused, user decides"): no sound may start.
+    expect(h.backend.loads.map((load) => load.trackId)).toEqual([1]);
+    expect(h.engine.getSnapshot().trackId).toBe(1);
+    expect(h.engine.getSnapshot().status).toBe("error");
+  });
+
+  it("scattered preload failures between good tracks do not wedge the transport", async () => {
+    const h = createHarness({ crossfadeMs: 4_000 });
+    const items = Array.from({ length: 11 }, (_, index) => {
+      const trackId = index + 1;
+      if (trackId % 2 === 0) h.backend.failLoad(trackId, "FILE_MISSING");
+      return queueItem({ trackId, durationMs: 30_000 });
+    });
+    await loaded(h, items);
+    for (let step = 0; step < 800; step += 1) {
+      h.clock.advance(500);
+      await h.engine.tick();
+    }
+    await flushAsync();
+    // Successful preloads/fades reset the counter, so five non-consecutive missing files
+    // over the whole queue must not trip the consecutive-failure stop mid-playback.
+    expect(h.engine.getSnapshot().status).not.toBe("error");
+    expect(h.engine.getSnapshot().trackId).toBe(11);
   });
 
   it("stops auto-advancing after 5 consecutive load failures", async () => {

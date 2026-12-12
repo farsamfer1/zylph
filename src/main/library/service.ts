@@ -161,6 +161,12 @@ export class LibraryService {
    * referenced are cleaned up here, and their cached cover files unlinked.
    */
   async removeRoot(id: number): Promise<boolean> {
+    // Deleting the root row under a live scan makes the worker's next upsert fail its
+    // foreign key and leaves the index half-written. Cancel the run and let it settle first.
+    if (this.scanner.getStatus().state !== "idle") {
+      this.scanner.cancel();
+      await this.scanner.waitForIdle().catch(() => undefined);
+    }
     const removed = removeRoot(this.db, id);
     if (!removed) return false;
     const cleanup = this.db.transaction(() => cleanupOrphans(this.db));

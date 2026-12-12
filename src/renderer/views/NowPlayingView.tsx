@@ -498,7 +498,14 @@ function QueuePanel() {
         <div className="np-queue-confirm" role="alertdialog" aria-label="Clear the queue">
           <p>Clear the queue? Playback stops and the queue is emptied.</p>
           <div className="row-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setConfirmClear(false)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setConfirmClear(false);
+                panelRef.current?.focus({ preventScroll: true });
+              }}
+            >
               Keep
             </button>
             <button type="button" className="btn btn-danger" onClick={clearAll}>
@@ -535,7 +542,14 @@ function QueuePanel() {
         <div className="np-queue-confirm" role="alertdialog" aria-label="Remove playing track">
           <p>Remove the playing track? Its audio stops; the rest of the queue stays.</p>
           <div className="row-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setConfirmRemoveCurrent(false)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setConfirmRemoveCurrent(false);
+                panelRef.current?.focus({ preventScroll: true });
+              }}
+            >
               Keep
             </button>
             <button type="button" className="btn btn-danger" onClick={removeCurrent}>

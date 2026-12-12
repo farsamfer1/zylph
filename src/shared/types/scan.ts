@@ -51,7 +51,8 @@ export type ScanStage =
   | "prune"
   | "finalize"
   | "done"
-  | "cancelled";
+  | "cancelled"
+  | "failed";
 
 export type ScanRunState = "idle" | "running" | "cancelling";
 

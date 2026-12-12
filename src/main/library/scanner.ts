@@ -8,6 +8,7 @@
  * without one it runs in-process through the exact same event protocol, which is how the
  * Vitest suite drives it.
  */
+import { existsSync } from "node:fs";
 import type {
   ScanProgress,
   ScanRoot,
@@ -170,7 +171,10 @@ export class Scanner {
       throw new ScannerError("SCAN_IN_PROGRESS", "a scan is already running");
     }
     const db = this.getDatabase();
-    const roots = getRootsForScan(db, request.rootIds);
+    // Unavailable roots are excluded here too, not just by the callers that remember to
+    // filter: an unspecified scan (e.g. the drop-to-add path) must never walk a missing
+    // drive as an empty folder and prune its whole library to missing.
+    const roots = getRootsForScan(db, request.rootIds).filter((root) => existsSync(root.path));
     if (roots.length === 0) {
       throw new ScannerError("INVALID_REQUEST", "no scan roots are configured");
     }
@@ -203,9 +207,20 @@ export class Scanner {
       roots: roots.map((root) => ({ id: root.id, path: root.path })),
     };
     const token = (this.runToken += 1);
-    this.runner = this.workerFactory
-      ? this.createWorkerRunner(this.workerFactory(workerData), startMessage, token)
-      : this.createInProcessRunner(workerData, startMessage, token);
+    try {
+      this.runner = this.workerFactory
+        ? this.createWorkerRunner(this.workerFactory(workerData), startMessage, token)
+        : this.createInProcessRunner(workerData, startMessage, token);
+    } catch (error) {
+      // Worker creation failed before any run started: hand the slot back instead of
+      // wedging the scanner in "running" for the rest of the session.
+      this.state = "idle";
+      this.runner = null;
+      this.idleResolve = null;
+      this.idleReject = null;
+      this.idlePromise = null;
+      throw error;
+    }
     return this.getStatus();
   }
 
@@ -304,7 +319,7 @@ export class Scanner {
 
   private emitProgress(progress: ScanProgress, force = false): void {
     this.lastProgress = progress;
-    const terminal = progress.stage === "done" || progress.stage === "cancelled";
+    const terminal = progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "failed";
     if (!force && !terminal && this.now() - this.lastEmitAt < this.progressIntervalMs) return;
     this.lastEmitAt = this.now();
     for (const handler of this.progressHandlers) {
@@ -416,14 +431,37 @@ export class Scanner {
 
   private fail(message: string): void {
     if (this.state === "idle") return;
+    const runner = this.runner;
     this.state = "idle";
     this.lastError = message;
     const reject = this.idleReject;
     this.idleResolve = null;
     this.idleReject = null;
     this.idlePromise = null;
-    this.runner?.close();
     this.runner = null;
+    // Terminal progress, like finish(): listeners (the watcher's queued follow-up scan)
+    // only run from a progress event, and only once the scanner reports idle. Without
+    // this a change queued during a failing scan was silently dropped and the queue
+    // flag stayed stuck, firing a surprise scan after some later unrelated run.
+    this.emitProgress(
+      {
+        scanId: this.scanId,
+        state: "idle",
+        stage: "failed",
+        currentRootId: this.lastProgress?.currentRootId ?? null,
+        filesTotal: this.lastProgress?.filesTotal ?? null,
+        filesProcessed: this.lastProgress?.filesProcessed ?? 0,
+        tracksAdded: this.lastProgress?.tracksAdded ?? 0,
+        tracksUpdated: this.lastProgress?.tracksUpdated ?? 0,
+        tracksRemoved: this.lastProgress?.tracksRemoved ?? 0,
+        errorCount: (this.lastProgress?.errorCount ?? 0) + 1,
+        elapsedMs: this.startedAt === null ? 0 : this.now() - this.startedAt,
+        skipped: this.lastProgress?.skipped ?? 0,
+        skipReasons: this.lastProgress?.skipReasons ?? {},
+      },
+      true,
+    );
+    runner?.close();
     reject?.(new ScannerError("INTERNAL", message));
   }
 }

@@ -216,7 +216,11 @@ export function AlbumView({ albumId }: { albumId: number }) {
           </div>
         </div>
       ) : (
-        <TrackTable tracks={album.tracks} showAlbum={false} />
+        <TrackTable
+          tracks={album.tracks}
+          showAlbum={false}
+          onLibraryChanged={() => setAttempt((value) => value + 1)}
+        />
       )}
     </main>
   );

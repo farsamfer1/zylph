@@ -43,6 +43,7 @@ export function TrackTable({
   sessionKey,
   showPlayCount = false,
   onToggleFavorite,
+  onLibraryChanged,
   sort,
   onSort,
   focusTrackId,
@@ -61,6 +62,8 @@ export function TrackTable({
   showPlayCount?: boolean;
   /** Called after the row menu toggles a track's favourite state (lists may reload). */
   onToggleFavorite?: () => void;
+  /** Called after the row menu removes a track from the index (host lists must refetch). */
+  onLibraryChanged?: () => void;
   /** When provided, column headers become sort controls with an aria-sort state. */
   sort?: { field: TrackSortField; dir: "asc" | "desc" };
   onSort?: (field: TrackSortField) => void;
@@ -707,6 +710,7 @@ export function TrackTable({
           anchor={menu.anchor}
           onClose={() => setMenu(null)}
           onToggleFavorite={onToggleFavorite}
+          onLibraryChanged={onLibraryChanged}
         />
       ) : null}
     </div>

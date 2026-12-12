@@ -89,6 +89,35 @@ describe("LibraryService (the IPC layer's data facade)", () => {
   }, 120_000);
 
 
+  it("removing a root during a scan stops that scan instead of failing it", async () => {
+    const workspace = await createTempWorkspace();
+    const library = await makeFixtureLibrary({
+      root: join(workspace.root, "music"),
+      count: 300,
+      durationSeconds: 0.02,
+      includeJunk: false,
+    });
+    const service = new LibraryService({
+      userDataDir: join(workspace.root, "userData"),
+      ignorePaths: [join(workspace.root, "userData")],
+    });
+    cleanups.push(async () => {
+      service.close();
+      await removeFixtureLibrary(library);
+      await workspace.cleanup();
+    });
+    const root = service.addRoot(library.root);
+    const scan = service.scanner.run({ full: true });
+
+    // Deleting the root row while the worker is still upserting its files used to fail the
+    // whole scan with a foreign-key error and leave the index half-written.
+    expect(await service.removeRoot(root.id)).toBe(true);
+    const summary = await scan;
+    expect(summary.state).toBe("cancelled");
+    expect(service.scanner.getStatus().lastError).toBeNull();
+    expect(service.listRoots()).toEqual([]);
+  }, 120_000);
+
   it("removes tracks on request, cascading playlist/history rows and orphaned art", async () => {
     const workspace = await createTempWorkspace();
     const library = await makeFixtureLibrary({

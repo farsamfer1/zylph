@@ -20,6 +20,8 @@ const defaultDirection = (field: TrackSortField): TrackSort["dir"] =>
   field === "addedAt" || field === "playCount" || field === "lastPlayedAt" ? "desc" : "asc";
 
 let unsubscribeProgress: (() => void) | null = null;
+/** Monotonic request id: a slow response for an older chip/sort must not overwrite a newer one. */
+let requestToken = 0;
 
 interface LibraryStore {
   stats: LibraryStats | null;
@@ -76,7 +78,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
     unsubscribeProgress = ipc.scan.onProgress((progress) => {
       set({ progress });
       // A finished or cancelled run is the only moment the index changed underneath us.
-      if (progress.stage === "done" || progress.stage === "cancelled") {
+      if (progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "failed") {
         void get().refresh();
         void Promise.all([ipc.scan.getStatus(), ipc.roots.list()])
           .then(([scan, roots]) => set({ scan, roots }))
@@ -94,6 +96,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   },
 
   async refresh() {
+    const token = (requestToken += 1);
     set({ loading: true, error: null });
     try {
       const [page, stats] = await Promise.all([
@@ -105,6 +108,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
         }),
         ipc.stats(),
       ]);
+      if (token !== requestToken) return;
       set({
         tracks: page.items,
         total: page.total,
@@ -113,6 +117,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
         hasMore: page.items.length < page.total,
       });
     } catch (error) {
+      if (token !== requestToken) return;
       set({ loading: false, error: message(error) });
     }
   },
@@ -120,6 +125,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   async loadMore() {
     const { loading, loadingMore, hasMore, tracks, chip, sort } = get();
     if (loading || loadingMore || !hasMore) return;
+    const token = requestToken;
     set({ loadingMore: true });
     try {
       const page = await ipc.tracks({
@@ -128,11 +134,19 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
         offset: tracks.length,
         limit: PAGE_SIZE,
       });
+      if (token !== requestToken) {
+        set({ loadingMore: false });
+        return;
+      }
       const existing = new Set(tracks.map((track) => track.id));
       const appended = page.items.filter((track) => !existing.has(track.id));
       const next = [...tracks, ...appended];
       set({ tracks: next, total: page.total, loadingMore: false, hasMore: next.length < page.total });
     } catch (error) {
+      if (token !== requestToken) {
+        set({ loadingMore: false });
+        return;
+      }
       set({ loadingMore: false, error: message(error) });
     }
   },

@@ -40,6 +40,42 @@ function makeLibrary(dir: string): void {
   encode(join(dir, "03.mp3"), "Charlie", "Charlie Artist", 3);
 }
 
+test("ctrl+arrow-left stays inside a text field instead of navigating back", async () => {
+  const run = await launchZylph();
+  const { page } = run;
+  try {
+    await page.waitForSelector(".win", { timeout: 20_000 });
+
+    // Create a playlist so there is history to go back to and a rename field to type in.
+    await page.locator(".rail-add").click();
+    const name = page.getByRole("textbox", { name: "New playlist name" });
+    await name.fill("Caret test");
+    await name.press("Enter");
+    await expect(page.locator(".page-title")).toHaveText("Caret test", { timeout: 10_000 });
+
+    // A second navigation makes back() meaningful: the bug left the playlist page and would
+    // discard the active edit (Ctrl+Left is the word-left chord on Linux/Windows).
+    await page.locator(".rail .nav-item", { hasText: "All tracks" }).click();
+    await page.locator(".rail .nav-item", { hasText: "Caret test" }).click();
+    await expect(page.locator(".page-title")).toHaveText("Caret test");
+
+    await page.getByRole("button", { name: "Playlist actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename playlist…" }).click();
+    const rename = page.getByRole("textbox", { name: "Playlist name" });
+    await rename.fill("Caret test edited");
+    await page.keyboard.press("Control+ArrowLeft");
+
+    await expect(rename).toBeVisible();
+    await expect(rename).toHaveValue("Caret test edited");
+    await expect(page.locator(".page-title-input")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    expectHealthy(run);
+  } finally {
+    await run.close();
+  }
+});
+
 test("typing, menus and the audio inspector keep their own state", async () => {
   const root = mkdtempSync(join(tmpdir(), "zylph-input-"));
   const musicDir = join(root, "music");

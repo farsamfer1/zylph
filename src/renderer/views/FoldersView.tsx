@@ -176,6 +176,7 @@ const STAGE_LABEL: Record<ScanStage, string> = {
   finalize: "Finishing up",
   done: "Finished",
   cancelled: "Stopped",
+  failed: "Failed",
 };
 
 const SKIP_REASON_ORDER: readonly ScanSkipReason[] = [

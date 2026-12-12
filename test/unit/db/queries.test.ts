@@ -341,4 +341,26 @@ describe("roots and stats", () => {
     expect(stats.missingCount).toBe(1);
     expect(stats.lastScanAt).toBeNull();
   });
+
+  it("does not count missing-only albums and artists in the headline counts", () => {
+    const before = getLibraryStats(fixture.db);
+    const ghostId = seedTrack(fixture.db, {
+      rootId: fixture.rootId,
+      path: "/music/ghost/gone.flac",
+      title: "Gone",
+      artist: "Ghost Artist",
+      album: "Ghost Album",
+      missing: true,
+    });
+    fixture.db.prepare("INSERT INTO favorites(track_id, created_at) VALUES (:id, :now)").run({ id: ghostId, now: T0 });
+    const after = getLibraryStats(fixture.db);
+    // The album/artist lists hide missing-only rows (HAVING count > 0), so the header
+    // counts must not include them either. Loved keeps its existing semantics: a favorite
+    // whose file is missing is still counted (removing it is an owner decision).
+    expect(after.albumCount).toBe(before.albumCount);
+    expect(after.artistCount).toBe(before.artistCount);
+    expect(after.favoriteCount).toBe(before.favoriteCount + 1);
+    expect(after.missingCount).toBe(before.missingCount + 1);
+    expect(after.trackCount).toBe(before.trackCount);
+  });
 });

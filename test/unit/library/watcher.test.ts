@@ -171,6 +171,25 @@ describe("createFolderWatcher", () => {
     expect(calls[0]).toEqual([2]);
   });
 
+  it("restart() inside the debounce window does not drop the pending change", async () => {
+    const root = await tempDir();
+    const calls: number[][] = [];
+    const watcher = makeWatcher({
+      roots: async () => [{ id: 5, path: root }],
+      requestScan: (rootIds) => {
+        calls.push(rootIds);
+      },
+      debounceMs: DEBOUNCE_MS,
+    });
+
+    await watcher.start();
+    await writeFile(join(root, "song.mp3"), "bytes");
+    await settle(DEBOUNCE_MS / 3); // event arrived, debounce may be armed
+    await watcher.restart();
+    await waitFor(() => calls.length > 0, WAIT_MS, "scan preserved across restart");
+    expect(calls[0]).toEqual([5]);
+  });
+
   it("stop() is idempotent and blocks a scan already inside the debounce window", async () => {
     const root = await tempDir();
     const calls: number[][] = [];

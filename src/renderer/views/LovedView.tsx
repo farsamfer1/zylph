@@ -76,6 +76,7 @@ export function LovedView() {
           tracks={tracks}
           sessionKey="loved"
           onToggleFavorite={() => setReloadToken((token) => token + 1)}
+          onLibraryChanged={() => setReloadToken((token) => token + 1)}
         />
       )}
     </main>

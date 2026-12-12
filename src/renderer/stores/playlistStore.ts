@@ -47,9 +47,24 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
   const fetchDetail = (playlistId: number): Promise<PlaylistDetail | null> =>
     ipc.playlists.get({ playlistId, offset: 0, limit: PAGE });
   const reloadDetail = async (playlistId: number): Promise<void> => {
-    const detail = await fetchDetail(playlistId);
+    // Preserve how many pages the user has already scrolled into view: refetching only the
+    // first page after a move/remove/add threw away every loaded page past 500 rows.
+    const current = get().detail;
+    const loaded = current?.playlist.id === playlistId ? current.items.items.length : PAGE;
+    const want = Math.max(PAGE, loaded);
+    let merged: PlaylistItem[] = [];
+    let first: PlaylistDetail | null = null;
+    for (let offset = 0; offset < want; offset += PAGE) {
+      const page = await ipc.playlists.get({ playlistId, offset, limit: PAGE });
+      if (page === null) break;
+      first ??= page;
+      merged = [...merged, ...page.items.items];
+      if (merged.length >= page.items.total) break;
+    }
     // Only apply if this playlist is still the open one when the response arrives.
-    if (get().detail?.playlist.id === playlistId) set({ detail });
+    if (get().detail?.playlist.id === playlistId) {
+      set({ detail: first === null ? null : { playlist: first.playlist, items: { ...first.items, items: merged } } });
+    }
   };
 
   return {
@@ -66,8 +81,15 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
 
     async refresh() {
       try {
-        const page = await ipc.playlists.list(0, 200);
-        set({ playlists: page.items, loading: false });
+        // Fetch every page: the rail is alphabetical from the database, and stopping at the
+        // first 200 made later playlists unreachable once a library grew past that.
+        const playlists: PlaylistSummary[] = [];
+        for (let offset = 0; ; offset += playlists.length) {
+          const page = await ipc.playlists.list(offset, 200);
+          playlists.push(...page.items);
+          if (page.items.length === 0 || playlists.length >= page.total) break;
+        }
+        set({ playlists, loading: false });
       } catch (error) {
         set({ loading: false, error: message(error), errorScope: "playlist" });
       }
@@ -78,7 +100,12 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
       set({ detail: null, loadingMore: false, error: null, errorScope: null });
       try {
         const detail = await fetchDetail(playlistId);
-        if (token === openToken) set({ detail });
+        if (token === openToken) {
+          // A null detail is a deleted/unknown playlist, not "still loading": without an
+          // error the view sits on its skeleton forever (e.g. a restored session naming a
+          // playlist that no longer exists).
+          set(detail === null ? { detail, error: "This playlist no longer exists.", errorScope: "playlist" } : { detail });
+        }
       } catch (error) {
         if (token === openToken) set({ error: message(error), errorScope: "playlist" });
       }
@@ -127,8 +154,10 @@ export const usePlaylists = create<PlaylistStore>()((set, get) => {
     async rename(playlistId, name) {
       set({ error: null, errorScope: null });
       try {
-        const updated = await ipc.playlists.rename({ playlistId, name });
-        set({ playlists: get().playlists.map((list) => (list.id === playlistId ? updated : list)) });
+        await ipc.playlists.rename({ playlistId, name });
+        // Re-read the database's order instead of patching in place: the rail is alphabetical,
+        // so a rename can move the playlist's position in it.
+        await get().refresh();
         await reloadDetail(playlistId);
         return true;
       } catch (error) {

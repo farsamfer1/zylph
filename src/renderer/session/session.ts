@@ -207,12 +207,40 @@ export function restoredQueue(): { items: QueueItem[]; order: number[]; cursor: 
   };
 }
 
+/**
+ * The slice of queue truth that fits the snapshot cap, kept internally consistent:
+ * items, order and cursor always describe the same queue. Slicing items alone (the old
+ * behaviour) left a full-length order/cursor pointing past the saved items, so a >500
+ * queue restored to the wrong track. Oversized queues save a window of play order around
+ * the cursor instead, in play order with an identity order.
+ */
+export function sessionQueueWindow(
+  queue: { items: QueueItem[]; order: number[]; cursor: number },
+  max = MAX_QUEUE_ITEMS,
+): { items: QueueItem[]; order: number[]; cursor: number } {
+  if (queue.items.length <= max || queue.order.length !== queue.items.length || max <= 0) {
+    return { items: queue.items, order: queue.order, cursor: queue.cursor };
+  }
+  const orderPosition = queue.cursor >= 0 ? Math.min(queue.cursor, queue.order.length - 1) : 0;
+  const start = Math.min(Math.max(0, orderPosition - Math.floor(max / 2)), queue.order.length - max);
+  const items = queue.order
+    .slice(start, start + max)
+    .map((itemIndex) => queue.items[itemIndex])
+    .filter((item): item is QueueItem => item !== undefined);
+  return {
+    items,
+    order: items.map((_, index) => index),
+    cursor: queue.cursor >= 0 ? Math.max(0, orderPosition - start) : -1,
+  };
+}
+
 function snapshot(): SessionData {
   const player = usePlayerStore.getState();
   const queue = useQueueStore.getState();
   const view = useUiStore.getState().view;
   const engine = getPlayerEngine();
   const settings = engine?.readSettings() ?? null;
+  const savedQueue = sessionQueueWindow(queue);
   return {
     version: 1,
     view: view.kind === "search" || view.kind === "nowplaying" ? null : view,
@@ -227,9 +255,9 @@ function snapshot(): SessionData {
       shuffle: player.shuffle,
       repeat: player.repeat,
     },
-    queue: queue.items.slice(0, MAX_QUEUE_ITEMS),
-    order: queue.order,
-    cursor: queue.cursor,
+    queue: savedQueue.items,
+    order: savedQueue.order,
+    cursor: savedQueue.cursor,
     positionMs: Math.round(player.positionMs),
   };
 }

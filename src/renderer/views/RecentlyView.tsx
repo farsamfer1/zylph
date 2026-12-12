@@ -16,6 +16,7 @@ export function RecentlyView() {
   const [recent, setRecent] = useState<Track[] | null>(null);
   const [most, setMost] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -31,7 +32,7 @@ export function RecentlyView() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reloadToken]);
 
   const tracks = tab === "recent" ? recent : most;
 
@@ -103,6 +104,7 @@ export function RecentlyView() {
           tracks={tracks}
           sessionKey={`history-${tab}`}
           showPlayCount={tab === "most"}
+          onLibraryChanged={() => setReloadToken((token) => token + 1)}
         />
       )}
     </main>

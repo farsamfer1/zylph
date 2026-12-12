@@ -177,6 +177,13 @@ describe("parseM3u", () => {
     const entries = parseM3u("#EXTM3U\nhttps://example.invalid/stream.mp3\n", { baseDir: "/library" });
     expect(entries[0]?.path).toBe("https://example.invalid/stream.mp3");
   });
+
+  it("decodes file:// URLs to the local paths the index stores", () => {
+    const entries = parseM3u("#EXTM3U\nfile:///music/esja/01-leaving.flac\nfile:///music/my%20song.flac\n", {
+      baseDir: "/library",
+    });
+    expect(entries.map((entry) => entry.path)).toEqual(["/music/esja/01-leaving.flac", "/music/my song.flac"]);
+  });
 });
 
 describe("m3u round-trip", () => {

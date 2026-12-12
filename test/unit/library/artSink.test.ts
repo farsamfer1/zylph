@@ -111,4 +111,20 @@ describe("ArtCache", () => {
       await workspace.cleanup();
     }
   });
+
+  it("re-storing removed cover bytes recreates the file instead of resurrecting a stale hit", async () => {
+    const workspace = await createTempWorkspace();
+    try {
+      const cache = new ArtCache({ dir: workspace.artCacheDir });
+      const first = await cache.store({ mime: "image/jpeg", bytes: TINY_ART_JPEG });
+      expect(await cache.remove([first.relPath])).toBe(1);
+      await expect(stat(first.absolutePath)).rejects.toThrow();
+
+      const second = await cache.store({ mime: "image/jpeg", bytes: TINY_ART_JPEG });
+      expect(second.reused).toBe(false);
+      await expect(stat(second.absolutePath)).resolves.toBeTruthy();
+    } finally {
+      await workspace.cleanup();
+    }
+  });
 });

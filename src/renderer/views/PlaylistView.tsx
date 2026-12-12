@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Cover } from "../components/Cover";
 import type { PlaylistItem } from "../../shared/types/playlist";
@@ -154,9 +154,17 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
   const [preparing, setPreparing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const deleteItemRef = useRef<HTMLButtonElement | null>(null);
   const menuOpenerRef = useRef<HTMLElement | null>(null);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuPlacement, setMenuPlacement] = useState<{ x: number; y: number } | null>(null);
   const onMenuKeyDown = useMenuKeys(menuRef);
+
+  /** Closing the menu also drops the two-step delete state: it belongs to one menu session. */
+  const closeMenu = useCallback((): void => {
+    setMenu(null);
+    setConfirmingDelete(false);
+  }, []);
 
   useEffect(() => {
     void open(playlistId);
@@ -199,12 +207,15 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
     useUiStore.getState().enterMenu();
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent): void => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(null);
+      // The actions button is a toggle, not "outside": closing it on pointerdown would make
+      // its click handler immediately reopen the menu.
+      if (actionsTriggerRef.current?.contains(event.target as Node)) return;
+      if (!menuRef.current?.contains(event.target as Node)) closeMenu();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        setMenu(null);
+        closeMenu();
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -219,7 +230,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, [menu]);
+  }, [menu, closeMenu]);
 
   const loading = detail === null || detail.playlist.id !== playlistId;
   const items = detail?.items.items ?? [];
@@ -230,7 +241,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
 
   const importM3u = async (): Promise<void> => {
     if (!detail) return;
-    setMenu(null);
+    closeMenu();
     try {
       const result = await ipc.playlists.importM3u({ playlistId: detail.playlist.id });
       if (result.canceled) return;
@@ -247,7 +258,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
 
   const exportM3u = async (): Promise<void> => {
     if (!detail) return;
-    setMenu(null);
+    closeMenu();
     try {
       const result = await ipc.playlists.exportM3u({ playlistId: detail.playlist.id });
       if (result.canceled) return;
@@ -270,8 +281,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
   const deletePlaylist = async (): Promise<void> => {
     if (!detail) return;
     const playlistIdToDelete = detail.playlist.id;
-    setMenu(null);
-    setConfirmingDelete(false);
+    closeMenu();
     const deleted = await remove(playlistIdToDelete);
     if (deleted) useUiStore.getState().forgetPlaylist(playlistIdToDelete);
   };
@@ -410,12 +420,18 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
             Shuffle
           </button>
           <button
+            ref={actionsTriggerRef}
             className="icon-btn"
             aria-label="Playlist actions"
             data-tip="Playlist actions"
             disabled={loading}
             onClick={(event) => {
+              if (menu !== null) {
+                closeMenu();
+                return;
+              }
               const rect = event.currentTarget.getBoundingClientRect();
+              setConfirmingDelete(false);
               setMenu({ x: Math.min(rect.left - 190, window.innerWidth - 240), y: rect.bottom + 6 });
             }}
           >
@@ -534,8 +550,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
                 role="menuitem"
                 className="track-menu-item"
                 onClick={() => {
-                  setMenu(null);
-                  setConfirmingDelete(false);
+                  closeMenu();
                   setRenaming(detail?.playlist.name ?? "");
                 }}
               >
@@ -555,7 +570,14 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
                     <button
                       className="btn btn-ghost"
                       autoFocus
-                      onClick={() => setConfirmingDelete(false)}
+                      onClick={() => {
+                        setConfirmingDelete(false);
+                        // Keep unmounts with the confirmation; without this the menu stays
+                        // open with focus on <body> and its arrow keys dead.
+                        window.requestAnimationFrame(() =>
+                          deleteItemRef.current?.focus({ preventScroll: true }),
+                        );
+                      }}
                     >
                       Keep
                     </button>
@@ -566,6 +588,7 @@ export function PlaylistView({ playlistId }: { playlistId: number }) {
                 </div>
               ) : (
                 <button
+                  ref={deleteItemRef}
                   role="menuitem"
                   className="track-menu-item is-danger"
                   onClick={() => setConfirmingDelete(true)}

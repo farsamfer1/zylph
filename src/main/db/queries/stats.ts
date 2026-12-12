@@ -24,8 +24,8 @@ interface CountsRow {
 const COUNTS_SQL = `
   SELECT
     (SELECT count(*) FROM tracks WHERE missing = 0) AS track_count,
-    (SELECT count(*) FROM albums) AS album_count,
-    (SELECT count(*) FROM artists) AS artist_count,
+    (SELECT count(*) FROM albums AS al WHERE EXISTS (SELECT 1 FROM tracks AS t WHERE t.album_id = al.id AND t.missing = 0)) AS album_count,
+    (SELECT count(*) FROM artists AS ar WHERE EXISTS (SELECT 1 FROM tracks AS t WHERE t.artist_id = ar.id AND t.missing = 0)) AS artist_count,
     (SELECT count(*) FROM playlists) AS playlist_count,
     (SELECT count(*) FROM favorites) AS favorite_count,
     (SELECT coalesce(sum(duration_ms), 0) FROM tracks WHERE missing = 0) AS total_duration_ms,
